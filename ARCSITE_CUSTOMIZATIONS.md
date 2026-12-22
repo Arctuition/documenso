@@ -89,6 +89,21 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
 
 ### Build and deploy
 
+- **Signing startup fallback.** With a CDN asset base, the Remix build produces a second React
+  Router build in `apps/remix/build/origin` with the asset base unset. Deploy the entire `build`
+  directory together. Only the primary client assets go to the CDN. The local server serves
+  the second build's assets, including the PDF worker, and handles its manifest requests.
+- On the signing page, a nonce-protected inline script starts a 10-second timer before the
+  client modules load. The client waits for the stylesheet, language and viewer module before
+  mounting React. If mounting stalls, replace the page once with the same link plus
+  `signingFallback=asset` or `signingFallback=timeout`. A second timeout offers a manual refresh.
+  Mounting cancels the timer so a slow PDF or someone filling in a form cannot trigger a reload.
+  Each page load can add a document view to the audit log.
+- To verify on test, use a synthetic document. Block the CDN host in the browser, open the
+  link and check that it navigates once, keeps the language and loads the PDF and worker from
+  the signing site. Block both asset sources to check the manual refresh. With the CDN restored,
+  keep an unsaved input open for over 10 seconds. The `Signing asset fallback` log records
+  `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
 - `npm run build` / `start` only build and run the remix app. `npm run build:prod` sets
   `NEXT_PUBLIC_ASSET_URL` (Vite `base`) to CloudFront and `CDN_S3_BUCKET`, and
   `apps/remix/.bin/build.sh` syncs hashed assets to that bucket. Both variables must be listed in

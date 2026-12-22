@@ -98,7 +98,21 @@ function onRecoverableError(error: unknown, errorInfo: { componentStack?: string
 async function main() {
   const locale = detect(fromHtmlTag('lang')) || 'en';
 
-  await dynamicActivate(locale);
+  const language = dynamicActivate(locale);
+
+  if (document.getElementById('signing-startup')) {
+    // ArcSite: a failed stylesheet can leave signing controls in the wrong positions.
+    // Keep the startup timer in charge until both the styles and the lazy viewer load.
+    const stylesheet = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+    const stylesReady =
+      stylesheet && !stylesheet.sheet
+        ? new Promise<void>((resolve) => stylesheet.addEventListener('load', () => resolve(), { once: true }))
+        : undefined;
+
+    await Promise.all([language, stylesReady, import('./components/general/pdf-viewer/pdf-viewer')]);
+  } else {
+    await language;
+  }
 
   startTransition(() => {
     hydrateRoot(
@@ -115,5 +129,4 @@ async function main() {
   void initPosthog();
 }
 
-// eslint-disable-next-line @typescript-eslint/no-floating-promises
-main();
+void main();

@@ -8,7 +8,7 @@ import { getOrganisationSession } from '@documenso/trpc/server/organisation-rout
 import { Toaster } from '@documenso/ui/primitives/toaster';
 import { TooltipProvider } from '@documenso/ui/primitives/tooltip';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v7';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import {
   data,
   isRouteErrorResponse,
@@ -18,6 +18,7 @@ import {
   Scripts,
   ScrollRestoration,
   useLoaderData,
+  useLocation,
   useMatches,
 } from 'react-router';
 import { PreventFlashOnWrongTheme, Theme, ThemeProvider, useTheme } from 'remix-themes';
@@ -29,6 +30,7 @@ import { langCookie } from './storage/lang-cookie.server';
 import { getRequestLanguage } from './utils/get-request-language.server';
 import { appMetaTags } from './utils/meta';
 import { nonce, nonceContext } from './utils/nonce';
+import { signingStartupScript } from './utils/signing-startup';
 
 export const middleware = [nonceMiddleware];
 
@@ -120,6 +122,16 @@ export function LayoutContent({ children }: { children: React.ReactNode }) {
   const matches = useMatches();
   const isRecipientRoute = matches.some((m) => m.id?.startsWith('routes/_recipient+'));
 
+  const isSigning = matches.some((match) => match.id === 'routes/_recipient+/sign.$token+/_index');
+  const fallback = new URLSearchParams(useLocation().search).get('signingFallback');
+  const watchSigning = isSigning && (/^https?:/.test(stylesheet) || fallback === 'asset' || fallback === 'timeout');
+
+  useLayoutEffect(() => {
+    if (watchSigning) {
+      window.dispatchEvent(new Event('signing:ready'));
+    }
+  }, [watchSigning]);
+
   return (
     // `suppressHydrationWarning` because `remix-themes` intentionally mutates
     // `data-theme`/`class` on <html> before hydration (PreventFlashOnWrongTheme),
@@ -134,6 +146,14 @@ export function LayoutContent({ children }: { children: React.ReactNode }) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="manifest" href={`${basePath}/site.webmanifest`} />
         <meta name="google" content="notranslate" />
+        {watchSigning && (
+          <script
+            id="signing-startup"
+            nonce={nonce(cspNonce)}
+            data-report={`${basePath}/api/signing-startup`}
+            dangerouslySetInnerHTML={{ __html: signingStartupScript }}
+          />
+        )}
         <Meta />
         <Links nonce={nonce(cspNonce)} />
         <meta name="google" content="notranslate" />
