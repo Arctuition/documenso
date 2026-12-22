@@ -7,6 +7,7 @@ import { StrictMode, startTransition } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { HydratedRouter } from 'react-router/dom';
 
+import appStylesheetUrl from './app.css?url';
 import './utils/polyfills/promise-with-resolvers';
 
 /**
@@ -103,7 +104,10 @@ async function main() {
   if (document.getElementById('signing-startup')) {
     // ArcSite: a failed stylesheet can leave signing controls in the wrong positions.
     // Keep the startup timer in charge until both the styles and the lazy viewer load.
-    const stylesheet = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+    const stylesheetHref = new URL(appStylesheetUrl, document.baseURI).href;
+    const stylesheet = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')).find(
+      (link) => link.href === stylesheetHref,
+    );
     const stylesReady =
       stylesheet && !stylesheet.sheet && !stylesheet.dataset.signingLoadFailed
         ? new Promise<void>((resolve) => {
@@ -114,7 +118,7 @@ async function main() {
 
     await Promise.all([language, stylesReady, import('./components/general/pdf-viewer/pdf-viewer')]);
 
-    if (stylesheet?.dataset.signingLoadFailed) {
+    if (!stylesheet || stylesheet.dataset.signingLoadFailed) {
       return;
     }
   } else {
