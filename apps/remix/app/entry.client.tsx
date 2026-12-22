@@ -7,6 +7,7 @@ import { StrictMode, startTransition } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { HydratedRouter } from 'react-router/dom';
 
+import appStylesheetUrl from './app.css?url';
 import './utils/polyfills/promise-with-resolvers';
 
 /**
@@ -98,7 +99,31 @@ function onRecoverableError(error: unknown, errorInfo: { componentStack?: string
 async function main() {
   const locale = detect(fromHtmlTag('lang')) || 'en';
 
-  await dynamicActivate(locale);
+  const language = dynamicActivate(locale);
+
+  if (document.getElementById('signing-startup')) {
+    // ArcSite: a failed stylesheet can leave signing controls in the wrong positions.
+    // Keep the startup timer in charge until both the styles and the lazy viewer load.
+    const stylesheetHref = new URL(appStylesheetUrl, document.baseURI).href;
+    const stylesheet = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')).find(
+      (link) => link.href === stylesheetHref,
+    );
+    const stylesReady =
+      stylesheet && !stylesheet.sheet && !stylesheet.dataset.signingLoadFailed
+        ? new Promise<void>((resolve) => {
+            stylesheet.addEventListener('load', () => resolve(), { once: true });
+            stylesheet.addEventListener('error', () => resolve(), { once: true });
+          })
+        : undefined;
+
+    await Promise.all([language, stylesReady, import('./components/general/pdf-viewer/pdf-viewer')]);
+
+    if (!stylesheet || stylesheet.dataset.signingLoadFailed) {
+      return;
+    }
+  } else {
+    await language;
+  }
 
   startTransition(() => {
     hydrateRoot(
@@ -115,5 +140,4 @@ async function main() {
   void initPosthog();
 }
 
-// eslint-disable-next-line @typescript-eslint/no-floating-promises
-main();
+void main();

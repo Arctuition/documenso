@@ -22,6 +22,11 @@ npm run translate --prefix ../../
 echo "[Build]: Building app"
 npm run build:app
 
+if [ -n "$NEXT_PUBLIC_ASSET_URL" ]; then
+  echo "[Build]: Building the same-origin signing fallback"
+  env -u NEXT_PUBLIC_ASSET_URL SIGNING_ORIGIN_BUILD=1 NODE_ENV=production react-router build
+fi
+
 echo "[Build]: Building server"
 npm run build:server
 

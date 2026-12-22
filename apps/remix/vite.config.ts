@@ -116,6 +116,13 @@ export default defineConfig({
    */
   build: {
     rollupOptions: {
+      output: {
+        // Serve the module worker as JavaScript even on static hosts without a .mjs MIME mapping.
+        assetFileNames: (asset) =>
+          asset.names.some((name) => name.endsWith('.mjs'))
+            ? 'assets/[name]-[hash].js'
+            : 'assets/[name]-[hash][extname]',
+      },
       external: [
         '@napi-rs/canvas',
         '@node-rs/bcrypt',

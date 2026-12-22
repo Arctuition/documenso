@@ -119,6 +119,14 @@ app.use('/api/v2/*', apiV2RateLimitMiddleware);
 app.use(`/api/v2-beta/*`, cors());
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
 
+app.post('/api/signing-startup/:event{retry|ready|failed}/:reason{asset|timeout}', (c) => {
+  const { event, reason } = c.req.param();
+  const ua = c.req.header('user-agent') ?? '';
+  const browser = ua.match(/Edg\/\d+/)?.[0] ?? ua.match(/(?:CriOS|Chrome|Firefox|FxiOS|Version)\/\d+/)?.[0];
+  logger.info({ event, reason, browser }, 'Signing asset fallback');
+  return c.body(null, 204);
+});
+
 // Auth server.
 app.route('/api/auth', auth);
 

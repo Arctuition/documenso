@@ -3,6 +3,7 @@ import type { Config } from '@react-router/dev/config';
 export default {
   appDirectory: 'app',
   ssr: true,
+  buildDirectory: process.env.SIGNING_ORIGIN_BUILD === '1' ? 'build/origin' : 'build',
   // Must never be undefined and must start with the raw Vite `base` value,
   // otherwise @react-router/dev crashes / exits on `react-router dev`. Both are
   // kept without a trailing slash so they match exactly, and so the bare
