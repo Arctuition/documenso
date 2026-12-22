@@ -20,8 +20,13 @@ const watchSigningStartup = () => {
   };
 
   const onError = (event: Event) => {
-    if (event.target instanceof HTMLScriptElement || event.target instanceof HTMLLinkElement) {
+    const target = event.target;
+    if (target instanceof HTMLScriptElement || target instanceof HTMLLinkElement) {
       assetError = true;
+    }
+    // Chrome and WebKit both expose a non-null sheet even after a failed CSS request.
+    if (target instanceof HTMLLinkElement && target.rel === 'stylesheet') {
+      target.dataset.signingLoadFailed = 'true';
     }
   };
 

@@ -105,11 +105,18 @@ async function main() {
     // Keep the startup timer in charge until both the styles and the lazy viewer load.
     const stylesheet = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
     const stylesReady =
-      stylesheet && !stylesheet.sheet
-        ? new Promise<void>((resolve) => stylesheet.addEventListener('load', () => resolve(), { once: true }))
+      stylesheet && !stylesheet.sheet && !stylesheet.dataset.signingLoadFailed
+        ? new Promise<void>((resolve) => {
+            stylesheet.addEventListener('load', () => resolve(), { once: true });
+            stylesheet.addEventListener('error', () => resolve(), { once: true });
+          })
         : undefined;
 
     await Promise.all([language, stylesReady, import('./components/general/pdf-viewer/pdf-viewer')]);
+
+    if (stylesheet?.dataset.signingLoadFailed) {
+      return;
+    }
   } else {
     await language;
   }
