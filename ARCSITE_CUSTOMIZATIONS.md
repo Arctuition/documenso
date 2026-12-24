@@ -76,7 +76,7 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   nothing and returns `{ applied: false }` instead of an error (`sign-field-with-token.ts`). A phone
   can show the page it kept from before the signer signed, and the page only refreshes after a
   success, so the error left signers stuck there. The first value stays; Change still replaces a
-  signature. The signature field then forgets the signature just entered, so the next field asks.
+  signature. Other fields reuse a newly entered signature only once the server has saved it.
 
 ### PDF
 

@@ -151,7 +151,8 @@ export const DocumentSigningSignatureField = ({
       return;
     }
 
-    setProvidedSignature(localSignature);
+    // ArcSite: other fields reuse the provided signature, so hold it back until this one is saved.
+    setProvidedSignature(null);
 
     void executeActionAuthProcedure({
       onReauthFormSubmit: async (authOptions) => await onSign(authOptions, localSignature),
@@ -202,17 +203,18 @@ export const DocumentSigningSignatureField = ({
         authOptions,
       };
 
+      let isSaved = true;
+
       if (onSignField) {
         await onSignField(payload);
       } else {
         setIsSigning(true);
-        const { applied } = await signFieldWithToken(payload);
+        // Not applied when the field was already signed and kept that signature.
+        isSaved = (await signFieldWithToken(payload)).applied;
+      }
 
-        // ArcSite: the field was already signed and kept that signature, so the next field must not
-        // reuse the one entered here.
-        if (!applied) {
-          setProvidedSignature(null);
-        }
+      if (isSaved && signature) {
+        setProvidedSignature(signature);
       }
 
       await revalidate();
