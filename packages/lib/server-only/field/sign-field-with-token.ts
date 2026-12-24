@@ -83,9 +83,7 @@ export const signFieldWithToken = async ({
     },
   });
 
-  // The rest of the row goes back to the signer, so keep the envelope out of it: it carries the
-  // other recipients' signing tokens.
-  const { envelope, recipient: fieldRecipient, ...currentField } = field;
+  const { envelope } = field;
 
   if (!envelope) {
     throw new Error(`Document not found for field ${field.id}`);
@@ -101,26 +99,26 @@ export const signFieldWithToken = async ({
     throw new Error(`Document ${envelope.id} has been deleted`);
   }
 
+  assertRecipientNotExpired(recipient);
+
   // ArcSite: a signer who comes back to a page their browser kept from before they signed taps the
   // field again. The signing page only refreshes after a success, so an error leaves them stuck on
-  // the stale page. Answer with the field as it is, and the refresh shows it signed or moves on to
-  // the completed page.
+  // the stale page. Write nothing and succeed, and the refresh shows the field signed or moves on to
+  // the completed page. Leave the stored value out: only the page loader checks who may read it.
   if (envelope.status === DocumentStatus.COMPLETED) {
-    return currentField;
+    return { applied: false as const };
   }
 
   if (envelope.status !== DocumentStatus.PENDING) {
     throw new Error(`Document ${envelope.id} must be pending for signing`);
   }
 
-  assertRecipientNotExpired(recipient);
-
   if (recipient.signingStatus === SigningStatus.SIGNED || field.inserted) {
-    return currentField;
+    return { applied: false as const };
   }
 
-  if (fieldRecipient.signingStatus === SigningStatus.SIGNED) {
-    throw new Error(`Recipient ${fieldRecipient.id} has already signed`);
+  if (field.recipient.signingStatus === SigningStatus.SIGNED) {
+    throw new Error(`Recipient ${field.recipient.id} has already signed`);
   }
 
   // Unreachable code based on the above query but we need to satisfy TypeScript
@@ -322,6 +320,6 @@ export const signFieldWithToken = async ({
       }),
     });
 
-    return updatedField;
+    return { ...updatedField, applied: true as const };
   });
 };

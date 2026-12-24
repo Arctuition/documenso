@@ -206,7 +206,13 @@ export const DocumentSigningSignatureField = ({
         await onSignField(payload);
       } else {
         setIsSigning(true);
-        await signFieldWithToken(payload);
+        const { applied } = await signFieldWithToken(payload);
+
+        // ArcSite: the field was already signed and kept that signature, so the next field must not
+        // reuse the one entered here.
+        if (!applied) {
+          setProvidedSignature(null);
+        }
       }
 
       await revalidate();

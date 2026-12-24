@@ -23,40 +23,42 @@ test('[RESIGN_STALE_FIELD]: tapping a signed field on a stale page keeps the fir
   });
 
   const signer = recipients.find((recipient) => recipient.email === signerUser.email);
-  const other = recipients.find((recipient) => recipient.email === otherUser.email);
   const field = signer?.fields[0];
 
-  if (!signer || !other || !field) {
+  if (!signer || !field) {
     throw new Error('Seeded recipients not found');
   }
 
   const sign = async (value: string) => await signFieldWithToken({ token: signer.token, fieldId: field.id, value });
 
-  await sign('FIRST');
+  await expect(sign('FIRST')).resolves.toMatchObject({ applied: true });
 
-  const countInserts = async () =>
-    await prisma.documentAuditLog.count({ where: { envelopeId: document.id, type: 'DOCUMENT_FIELD_INSERTED' } });
-
-  expect(await countInserts()).toBe(1);
-
-  // The field is signed but the signer has not finished.
-  const answer = await sign('SECOND');
-
-  expect(answer).toMatchObject({ id: field.id, inserted: true, customText: 'FIRST' });
-  // The other recipient's signing link must not reach this signer.
-  expect(JSON.stringify(answer)).not.toContain(other.token);
+  // The field is signed but the signer has not finished. The answer must not carry the stored value:
+  // this call doesn't check who may read it.
+  await expect(sign('SECOND')).resolves.toEqual({ applied: false });
 
   // The signer has finished.
   await prisma.recipient.update({ where: { id: signer.id }, data: { signingStatus: SigningStatus.SIGNED } });
-  await expect(sign('SECOND')).resolves.toMatchObject({ customText: 'FIRST' });
+  await expect(sign('SECOND')).resolves.toEqual({ applied: false });
 
   // Everybody has finished.
   await prisma.envelope.update({ where: { id: document.id }, data: { status: DocumentStatus.COMPLETED } });
-  await expect(sign('SECOND')).resolves.toMatchObject({ customText: 'FIRST' });
+  await expect(sign('SECOND')).resolves.toEqual({ applied: false });
+
+  // An expired link refuses, even on a completed document.
+  await prisma.recipient.update({ where: { id: signer.id }, data: { expiresAt: new Date(0) } });
+  await expect(sign('SECOND')).rejects.toThrow('expired');
+  await prisma.recipient.update({ where: { id: signer.id }, data: { expiresAt: null } });
 
   // A rejected document still refuses.
   await prisma.envelope.update({ where: { id: document.id }, data: { status: DocumentStatus.REJECTED } });
   await expect(sign('SECOND')).rejects.toThrow('must be pending');
 
-  expect(await countInserts()).toBe(1);
+  const stored = await prisma.field.findUniqueOrThrow({ where: { id: field.id } });
+  const inserts = await prisma.documentAuditLog.count({
+    where: { envelopeId: document.id, type: 'DOCUMENT_FIELD_INSERTED' },
+  });
+
+  expect(stored.customText).toBe('FIRST');
+  expect(inserts).toBe(1);
 });
