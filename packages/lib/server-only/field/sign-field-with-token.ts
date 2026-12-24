@@ -99,18 +99,26 @@ export const signFieldWithToken = async ({
     throw new Error(`Document ${envelope.id} has been deleted`);
   }
 
+  assertRecipientNotExpired(recipient);
+
+  // ArcSite: a signer who comes back to a page their browser kept from before they signed taps the
+  // field again. The signing page only refreshes after a success, so an error leaves them stuck on
+  // the stale page. Write nothing and succeed, and the refresh shows the field signed or moves on to
+  // the completed page. Leave the stored value out: only the page loader checks who may read it.
+  if (envelope.status === DocumentStatus.COMPLETED) {
+    return { applied: false as const };
+  }
+
   if (envelope.status !== DocumentStatus.PENDING) {
     throw new Error(`Document ${envelope.id} must be pending for signing`);
   }
 
-  assertRecipientNotExpired(recipient);
-
-  if (recipient.signingStatus === SigningStatus.SIGNED || field.recipient.signingStatus === SigningStatus.SIGNED) {
-    throw new Error(`Recipient ${recipient.id} has already signed`);
+  if (recipient.signingStatus === SigningStatus.SIGNED || field.inserted) {
+    return { applied: false as const };
   }
 
-  if (field.inserted) {
-    throw new Error(`Field ${fieldId} has already been inserted`);
+  if (field.recipient.signingStatus === SigningStatus.SIGNED) {
+    throw new Error(`Recipient ${field.recipient.id} has already signed`);
   }
 
   // Unreachable code based on the above query but we need to satisfy TypeScript
@@ -312,6 +320,6 @@ export const signFieldWithToken = async ({
       }),
     });
 
-    return updatedField;
+    return { ...updatedField, applied: true as const };
   });
 };
