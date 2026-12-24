@@ -72,6 +72,10 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   `msgctxt "Type signature"` / `msgid "Type"` now does the same job (and translates de/es/it/pl
   better), so this can go back to upstream.
 - Recipients can't hide completed fields.
+- Signing a field that is already filled, or after the signer or the document has finished, returns
+  the field unchanged instead of an error (`sign-field-with-token.ts`). A phone can show the page it
+  kept from before the signer signed, and the page only refreshes after a success, so the error left
+  signers stuck there. The first value stays; Change still replaces a signature.
 
 ### PDF
 
