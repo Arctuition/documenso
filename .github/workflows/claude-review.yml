@@ -146,8 +146,9 @@ jobs:
             the merge with the base branch, so take line numbers from the PR
             diff or `git show ${{ github.event.pull_request.head.sha }}:<path>`,
             not from Read or Grep. Then post one
-            summary with `gh pr comment`, or update your earlier one with
-            `gh pr comment --edit-last` if this PR already has it. Lead the
+            summary with `gh pr comment`. If the last "comment" entry from
+            `github-actions[bot]` in the discussion is your earlier summary,
+            update it with `gh pr comment --edit-last` instead. Lead the
             summary with the risk tier and the number of actionable findings.
             For the high tier, end it with: "High risk: reply to each finding
             before merging." Post only to GitHub; do not answer here.
