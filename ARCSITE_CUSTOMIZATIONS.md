@@ -122,6 +122,8 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   fork's own translations; the pull one also ran every two hours and failed each time. `ci.yml` and
   `codeql-analysis.yml` run on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04
   where `npm ci` fails installing Playwright's Chromium. Drop the pin once Playwright supports 26.04.
+- `claude-review.yml` and [REVIEW.md](REVIEW.md) are ArcSite's: Claude sorts each pull request into a
+  risk tier and comments on it. It needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ## Upgrade checklist (v1.10 → v2.21)
 
