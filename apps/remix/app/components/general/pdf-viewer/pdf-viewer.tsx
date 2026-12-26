@@ -450,17 +450,28 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
 
   const [imageUrl, setImageUrl] = useState('');
   const lastLoadedImage = useRef('');
-  const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const renderProgress = useRef<(() => void) | null>(null);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lastRender, setLastRender] = useState<{
+    pdf: pdfjsLib.PDFDocumentProxy;
+    pageNumber: number;
+    scale: number;
+    resolution: number;
+  }>();
 
-  const renderedResolutionRef = useRef<number | null>(null);
-  const renderedPageNumberRef = useRef<number | null>(null);
-  const renderedPdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  // Keep overscan previews ready for scrolling. Only upgrade visible signing pages.
+  const currentResolution =
+    lastRender?.pdf === pdf && lastRender.pageNumber === pageNumber && lastRender.scale === scale
+      ? lastRender.resolution
+      : undefined;
+  const canUpgrade = !signing || (visible && imageLoadingState === 'loaded');
+  const resolution =
+    currentResolution === undefined
+      ? LOW_RENDER_RESOLUTION
+      : currentResolution === LOW_RENDER_RESOLUTION && canUpgrade
+        ? HIGH_RENDER_RESOLUTION
+        : undefined;
 
   useEffect(() => {
-    let isCancelled = false;
-
     if (paused) {
       // Never remount an undecodable image while waiting for a fresh render.
       setImageUrl(lastLoadedImage.current);
@@ -468,125 +479,78 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
       return;
     }
 
-    const cancelRenderTask = () => {
-      if (!renderTaskRef.current) {
-        return;
-      }
+    if (!resolution) {
+      return;
+    }
 
-      renderTaskRef.current.cancel();
-      renderTaskRef.current = null;
-    };
+    let cancelled = false;
+    let task: pdfjsLib.RenderTask | undefined;
 
-    const hasMatchingRenderedImage = (resolution: number) => {
-      return (
-        renderedPdfRef.current === pdf &&
-        renderedPageNumberRef.current === pageNumber &&
-        renderedResolutionRef.current === resolution
-      );
-    };
-
-    const setRenderedImageMeta = (resolution: number) => {
-      renderedPdfRef.current = pdf;
-      renderedPageNumberRef.current = pageNumber;
-      renderedResolutionRef.current = resolution;
-    };
-
-    const renderAtResolution = async (resolution: number) => {
-      let currentTask: pdfjsLib.RenderTask | null = null;
-
+    const render = async () => {
       try {
-        if (isCancelled) {
-          return;
-        }
-
-        if (hasMatchingRenderedImage(resolution)) {
-          return;
-        }
-
-        cancelRenderTask();
-
         const page = await pdf.getPage(pageNumber);
-
-        if (isCancelled) {
+        if (cancelled) {
           return;
         }
 
-        const renderScale = scale * resolution;
-        const viewport = page.getViewport({ scale: renderScale });
+        const viewport = page.getViewport({ scale: scale * resolution });
         const canvas = document.createElement('canvas');
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
 
         const context = canvas.getContext('2d');
-
         if (!context) {
           throw new Error('Failed to get canvas context');
         }
 
-        currentTask = page.render({
-          canvasContext: context,
-          viewport,
-          canvas,
-        });
-        renderTaskRef.current = currentTask;
+        task = page.render({ canvasContext: context, viewport, canvas });
         if (signing) {
-          currentTask.onContinue = (resume: () => void) => {
+          task.onContinue = (resume: () => void) => {
             renderProgress.current?.();
             resume();
           };
         }
 
-        await currentTask.promise;
-
-        if (isCancelled || renderTaskRef.current !== currentTask) {
+        await task.promise;
+        task = undefined;
+        if (cancelled) {
           return;
         }
-
-        setRenderedImageMeta(resolution);
 
         setImageUrl(canvas.toDataURL('image/jpeg'));
       } catch (err) {
-        if (err instanceof Error && err.name === 'RenderingCancelledException') {
+        if (cancelled || (err instanceof Error && err.name === 'RenderingCancelledException')) {
           return;
         }
 
-        if (!isCancelled) {
-          console.error(err);
+        console.error(err);
+        analytics.captureException(err, {
+          source: 'pdf_viewer',
+          location: 'pdf_page_render',
+        });
 
-          analytics.captureException(err, {
-            source: 'pdf_viewer',
-            location: 'pdf_page_render',
-          });
-
-          // A failed higher-resolution pass must not remove the existing image or its fields.
-          if (!signing || !lastLoadedImage.current) {
-            setImageLoadingState('error');
-          }
-        }
-      } finally {
-        if (renderTaskRef.current === currentTask) {
-          renderTaskRef.current = null;
+        // A failed higher-resolution pass must not remove the existing image or its fields.
+        if (!signing || !lastLoadedImage.current) {
+          setImageLoadingState('error');
         }
       }
+
+      setLastRender({ pdf, pageNumber, scale, resolution });
     };
 
-    void renderAtResolution(LOW_RENDER_RESOLUTION);
-
-    idleTimerRef.current = setTimeout(() => {
-      void renderAtResolution(HIGH_RENDER_RESOLUTION);
-    }, IDLE_RENDER_DELAY);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (resolution === LOW_RENDER_RESOLUTION) {
+      void render();
+    } else {
+      timer = setTimeout(() => void render(), IDLE_RENDER_DELAY);
+    }
 
     return () => {
-      isCancelled = true;
-
-      if (idleTimerRef.current) {
-        clearTimeout(idleTimerRef.current);
-        idleTimerRef.current = null;
-      }
-
-      cancelRenderTask();
+      cancelled = true;
+      clearTimeout(timer);
+      task?.cancel();
     };
-  }, [pdf, pageNumber, scale, paused, signing]);
+  }, [pdf, pageNumber, scale, paused, signing, resolution]);
 
   useEffect(() => {
     if (paused || !rendered || !stalled) {

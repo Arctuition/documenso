@@ -122,7 +122,10 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
   and resets on PDF or worker bytes, worker readiness, page metadata and PDF.js drawing progress.
   The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
-  failures. Keep both worker copies available with a JavaScript MIME type. Only visible pages
+  failures. Keep both worker copies available with a JavaScript MIME type. Nearby pages render
+  a preview for scrolling. Signing pages upgrade to double resolution after 200 ms in view
+  with a preview. Leaving the viewport cancels an unfinished upgrade. A completed upgrade
+  stays available while the page is mounted at the same scale. Only visible pages
   start a render watchdog. On an error or 15 seconds without drawing progress, rebuild the
   shared worker once from the in-memory PDF. Keep the virtual list and form mounted so the
   scroll position and signing fields survive. If a page still fails, offer Retry on that page
