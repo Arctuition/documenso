@@ -305,7 +305,7 @@ const VirtualizedPageList = ({
         position: 'relative',
       }}
     >
-      {recovery?.status === 'failed' && <PdfViewerErrorState inline onRetry={recovery.retry} />}
+      {recovery?.status === 'failed' && <PdfViewerErrorState inline onRetry={() => recovery.retry()} />}
       {virtualItems.map((virtualItem) => {
         const index = virtualItem.index;
         const pageMeta = pages[index];
@@ -400,8 +400,12 @@ const PdfViewerPage = ({
         />
       )}
 
-      {(recovery?.status !== 'failed' || imageLoadingState === 'loaded') && (
-        <PdfViewerPageImage imageLoadingState={imageLoadingState} imageProps={imageProps} />
+      {recovery?.status === 'watching' && recovery.failedPages.has(pageNumber) ? (
+        <PdfViewerErrorState inline pageOnly onRetry={() => recovery.retry(pageNumber)} />
+      ) : (
+        (recovery?.status !== 'failed' || imageLoadingState === 'loaded') && (
+          <PdfViewerPageImage imageLoadingState={imageLoadingState} imageProps={imageProps} />
+        )
       )}
     </div>
   );
@@ -417,7 +421,9 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
   const [visible, setVisible] = useState(false);
   const [imageLoadingState, setImageLoadingState] = useState<ImageLoadingState>('loading');
   const signing = !!recovery;
-  const paused = signing && recovery.status !== 'watching';
+  const paused = signing && (recovery.status !== 'watching' || recovery.failedPages.has(pageNumber));
+  const rendered = recovery?.rendered;
+  const stalled = recovery?.stalled;
   const visibility = recovery?.visibility;
 
   useEffect(() => {
@@ -425,11 +431,16 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
     if (!visibility || !page) {
       return;
     }
-    const observer = new IntersectionObserver(([entry]) => {
-      const shown = entry.isIntersecting && entry.intersectionRect.height > 0;
-      visibility(pageNumber, shown);
-      setVisible(shown);
-    });
+    // Edge contact can already be intersecting at zero area. Watch the first positive overlap too.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        const shown = entry.isIntersecting && entry.intersectionRatio > 0;
+        visibility(pageNumber, shown);
+        setVisible(shown);
+      },
+      { threshold: [0, Number.EPSILON] },
+    );
     observer.observe(page);
     return () => {
       observer.disconnect();
@@ -438,6 +449,7 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
   }, [visibility, pageNumber]);
 
   const [imageUrl, setImageUrl] = useState('');
+  const lastLoadedImage = useRef('');
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const renderProgress = useRef<(() => void) | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -544,7 +556,10 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
             location: 'pdf_page_render',
           });
 
-          setImageLoadingState('error');
+          // A failed higher-resolution pass must not remove the existing image or its fields.
+          if (!signing || !lastLoadedImage.current) {
+            setImageLoadingState('error');
+          }
         }
       } finally {
         if (renderTaskRef.current === currentTask) {
@@ -572,11 +587,11 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
   }, [pdf, pageNumber, scale, paused, signing]);
 
   useEffect(() => {
-    if (!recovery || recovery.status !== 'watching') {
+    if (paused || !rendered || !stalled) {
       return;
     }
     if (imageLoadingState === 'loaded') {
-      recovery.rendered(pageNumber);
+      rendered(pageNumber);
       return;
     }
     if (!visible) {
@@ -584,16 +599,16 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
     }
     const since = performance.now();
     if (imageLoadingState === 'error') {
-      recovery.stalled(pageNumber, 'error', since);
+      stalled(pageNumber, 'error', since);
       return;
     }
-    const idle = watchPdfIdle(() => recovery.stalled(pageNumber, 'timeout', since));
+    const idle = watchPdfIdle(() => stalled(pageNumber, 'timeout', since));
     renderProgress.current = idle.progress;
     return () => {
       renderProgress.current = null;
       idle.stop();
     };
-  }, [recovery, imageLoadingState, visible, pageNumber]);
+  }, [paused, rendered, stalled, imageLoadingState, visible, pageNumber]);
 
   const imageProps = useMemo(
     (): React.ImgHTMLAttributes<HTMLImageElement> & Record<string, unknown> & { alt: '' } => ({
@@ -601,13 +616,23 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
       width: Math.floor(scaledWidth),
       height: Math.floor(scaledHeight),
       alt: '',
-      onLoad: () => setImageLoadingState('loaded'),
-      onError: () => setImageLoadingState('error'),
+      onLoad: () => {
+        lastLoadedImage.current = imageUrl;
+        setImageLoadingState('loaded');
+      },
+      onError: () => {
+        if (signing && lastLoadedImage.current && lastLoadedImage.current !== imageUrl) {
+          setImageUrl(lastLoadedImage.current);
+          return;
+        }
+        lastLoadedImage.current = '';
+        setImageLoadingState('error');
+      },
       src: imageUrl,
       'data-page-number': pageNumber,
       draggable: false,
     }),
-    [scaledWidth, scaledHeight, imageUrl, pageNumber],
+    [scaledWidth, scaledHeight, imageUrl, pageNumber, signing],
   );
 
   return {

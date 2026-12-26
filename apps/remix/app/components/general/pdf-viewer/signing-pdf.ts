@@ -98,7 +98,8 @@ export type SigningPages = {
   visibility: (page: number, visible: boolean) => void;
   rendered: (page: number) => void;
   stalled: (page: number, reason: Reason, since: number) => void;
-  retry: () => void;
+  failedPages: ReadonlySet<number>;
+  retry: (page?: number) => void;
 };
 
 export const loadSigningPdf = <T>(
@@ -112,6 +113,7 @@ export const loadSigningPdf = <T>(
   let file: Blob | undefined;
   let dispose: (restarting?: boolean) => void;
   const visiblePages = new Set<number>();
+  const failedPages = new Map<number, number>();
   let firstPageShown = false;
   let pending: { page: number; since: number } | undefined;
   let status: SigningPages['status'] = 'watching';
@@ -127,7 +129,7 @@ export const loadSigningPdf = <T>(
 
   const publish = (next: SigningPages['status']) => {
     status = next;
-    onPages({ status, visibility, rendered, stalled, retry });
+    onPages({ status, visibility, rendered, stalled, retry, failedPages: new Set(failedPages.keys()) });
   };
 
   const rendered = (page: number) => {
@@ -151,13 +153,19 @@ export const loadSigningPdf = <T>(
   };
 
   const stalled = (page: number, reason: Reason, since: number) => {
-    if (status !== 'watching' || !visiblePages.has(page)) {
+    if (status !== 'watching' || !visiblePages.has(page) || failedPages.has(page)) {
       return;
     }
     const stage = page === 1 ? 'render' : 'page';
     if (pending && (pending.page === page || visiblePages.has(pending.page))) {
-      reportSigningPdf('failed', stage, reason, pending.since);
-      publish('failed');
+      // The worker restarted successfully. Only the page that still cannot draw needs Retry.
+      const pageStarted = pending.page === page ? pending.since : since;
+      failedPages.set(page, pageStarted);
+      if (pending.page === page) {
+        pending = undefined;
+      }
+      reportSigningPdf('failed', stage, reason, pageStarted);
+      publish('watching');
       return;
     }
 
@@ -166,8 +174,19 @@ export const loadSigningPdf = <T>(
     restart();
   };
 
-  const retry = () => {
-    if (status === 'failed' && pending) {
+  const retry = (page?: number) => {
+    if (page !== undefined) {
+      const since = failedPages.get(page);
+      if (status !== 'watching' || since === undefined) {
+        return;
+      }
+      failedPages.delete(page);
+      pending = { page, since };
+    } else if (status !== 'failed') {
+      return;
+    }
+
+    if (pending) {
       reportSigningPdf('manual', pending.page === 1 ? 'render' : 'page', 'ok', pending.since);
       restart();
     }

@@ -11,7 +11,15 @@ export const PdfViewerLoadingState = () => {
   );
 };
 
-export const PdfViewerErrorState = ({ onRetry, inline = false }: { onRetry?: () => void; inline?: boolean }) => {
+export const PdfViewerErrorState = ({
+  onRetry,
+  inline = false,
+  pageOnly = false,
+}: {
+  onRetry?: () => void;
+  inline?: boolean;
+  pageOnly?: boolean;
+}) => {
   return (
     <div
       className={cn(
@@ -23,7 +31,11 @@ export const PdfViewerErrorState = ({ onRetry, inline = false }: { onRetry?: () 
     >
       <div className="text-center text-muted-foreground">
         <p>
-          <Trans>Something went wrong while loading the document.</Trans>
+          {pageOnly ? (
+            <Trans>Error loading page</Trans>
+          ) : (
+            <Trans>Something went wrong while loading the document.</Trans>
+          )}
         </p>
         <p className="mt-1 text-sm">
           <Trans>Please try again or contact our support.</Trans>
