@@ -58,7 +58,7 @@ const startWorker = (retry: boolean, signal: AbortSignal) => {
     return new Worker(local, { type: 'module' });
   }
 
-  const wrapper = new Blob([`import ${JSON.stringify(src.href)};`], { type: 'text/javascript' });
+  const wrapper = new Blob([`await import(${JSON.stringify(src.href)});`], { type: 'text/javascript' });
   const url = URL.createObjectURL(wrapper);
   signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
   return new Worker(url, { type: 'module' });
@@ -90,9 +90,16 @@ export const loadSigningPdf = <T>(
       }
       clearTimeout(timer);
       controller.abort();
-      void task?.destroy().catch(() => {});
-      worker?.destroy();
-      port?.terminate();
+      const closeWorker = () => {
+        worker?.destroy();
+        port?.terminate();
+      };
+      const destroyed = task?.destroy().catch(() => {});
+      if (loaded && destroyed) {
+        void destroyed.then(closeWorker);
+      } else {
+        closeWorker();
+      }
     };
 
     dispose = cleanup;
@@ -157,6 +164,9 @@ export const loadSigningPdf = <T>(
       const result = await read(pdf);
       if (!signal.aborted) {
         loaded = true;
+        if (port) {
+          port.onerror = null;
+        }
         clearTimeout(timer);
         file = undefined;
         onLoaded(result, started);
