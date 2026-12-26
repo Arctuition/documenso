@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { defaultOptions as devServerDefaults } from '@hono/vite-dev-server';
@@ -7,7 +8,7 @@ import autoprefixer from 'autoprefixer';
 import serverAdapter from 'hono-react-router-adapter/vite';
 import type { AppLoadContext } from 'react-router';
 import tailwindcss from 'tailwindcss';
-import { defineConfig, normalizePath } from 'vite';
+import { defineConfig, type Manifest, normalizePath, type Plugin } from 'vite';
 import macrosPlugin from 'vite-plugin-babel-macros';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import tsconfigPaths from 'vite-tsconfig-paths';
@@ -41,6 +42,7 @@ export default defineConfig({
     strictPort: true,
   },
   plugins: [
+    signingAssets(),
     viteStaticCopy({
       targets: [
         {
@@ -137,3 +139,45 @@ export default defineConfig({
     },
   },
 });
+
+function signingAssets(): Plugin {
+  const origin = process.env.SIGNING_ORIGIN_BUILD === '1';
+
+  const manualChunks = (id: string) => {
+    // Every page needs the root, but only the same-origin retry build can assume a signing route.
+    if (id.endsWith('/app/root.tsx')) {
+      return 'app-shell';
+    }
+    if (origin && id.endsWith('/routes/_recipient+/sign.$token+/_index.tsx')) {
+      return 'signing';
+    }
+  };
+
+  return {
+    name: 'arcsite-signing-assets',
+    apply: 'build',
+    config(config, { isSsrBuild }) {
+      if (!isSsrBuild) {
+        const output = { manualChunks, experimentalMinChunkSize: origin ? 1 : 4096 };
+        return { build: { rollupOptions: { output } } };
+      }
+
+      // React Router builds the client before SSR. Each asset base has its own hashed modules.
+      const client = origin ? 'build/origin/client' : 'build/client';
+      const manifest: Manifest = JSON.parse(
+        readFileSync(path.resolve(import.meta.dirname, client, '.vite/manifest.json'), 'utf8'),
+      );
+      const base = (config.base ?? '/').replace(/\/?$/, '/');
+      const viewer = base + manifest['app/components/general/pdf-viewer/pdf-viewer.tsx'].file;
+      const locales: Record<string, string> = {};
+      for (const [key, chunk] of Object.entries(manifest)) {
+        const locale = key.match(/\/translations\/([^/]+)\/web\.mjs$/)?.[1];
+        if (locale) {
+          locales[locale] = base + chunk.file;
+        }
+      }
+
+      return { define: { __SIGNING_ASSETS__: JSON.stringify({ viewer, locales }) } };
+    },
+  };
+}
