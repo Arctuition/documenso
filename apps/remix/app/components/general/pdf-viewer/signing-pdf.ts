@@ -44,6 +44,26 @@ const download = async (url: string, signal: AbortSignal, progress: () => void, 
   }
 };
 
+// Keep a failed CDN import out of PDF.js's shared fake-worker cache. A Worker entry
+// must be same-origin, so use the same module wrapper as PDF.js for the CDN.
+const startWorker = (retry: boolean, signal: AbortSignal) => {
+  const src = new URL(workerSrc, window.location.href);
+  if (src.origin === location.origin) {
+    return new Worker(src, { type: 'module' });
+  }
+
+  if (retry) {
+    // The CDN can have a deployment prefix. Both builds emit the same hashed worker.
+    const local = formatPath(`/assets/${src.pathname.split('/').pop()}`);
+    return new Worker(local, { type: 'module' });
+  }
+
+  const wrapper = new Blob([`import ${JSON.stringify(src.href)};`], { type: 'text/javascript' });
+  const url = URL.createObjectURL(wrapper);
+  signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+  return new Worker(url, { type: 'module' });
+};
+
 export const loadSigningPdf = <T>(
   url: string,
   read: (pdf: pdfjs.PDFDocumentProxy) => Promise<T>,
@@ -119,13 +139,12 @@ export const loadSigningPdf = <T>(
         return;
       }
 
-      if (retry) {
-        // The CDN may have a deployment prefix. Both Vite builds emit the same hashed worker.
-        const src = new URL(workerSrc, window.location.href);
-        const local =
-          src.origin === location.origin ? src.href : formatPath(`/assets/${src.pathname.split('/').pop()}`);
-        port = new Worker(local, { type: 'module' });
-        port.onerror = () => fail('error');
+      if (typeof Worker !== 'undefined') {
+        port = startWorker(retry, signal);
+        port.onerror = (event) => {
+          event.preventDefault();
+          fail('error');
+        };
         worker = pdfjs.PDFWorker.create({ port });
       }
 
