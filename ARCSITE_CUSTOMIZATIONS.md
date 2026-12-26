@@ -119,10 +119,12 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   verification modules are absent until needed. The `Signing asset fallback` log records
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
 - **Signing PDF recovery.** Once the signing screen mounts, URL-backed signing viewers retry a
-  stalled download or parse once without navigating. The 15-second download deadline resets on
-  progress. The retry uses the same-origin PDF worker by its hashed filename and reuses the PDF
-  bytes for worker failures. Keep that worker in the origin build even when the CDN has a prefix.
-  The first page retries rendering independently. A second failure offers a local Retry button.
+  stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
+  and resets when the PDF or worker receives bytes, the worker starts, or page metadata arrives.
+  The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
+  failures. Keep both worker copies available with a JavaScript MIME type. The first page retries
+  rendering independently. After a second failure, Retry recreates the document and worker
+  without reloading the surrounding signing form.
 - `POST /api/signing-pdf/:event/:stage/:reason` records `Signing PDF` with browser family/version
   and elapsed milliseconds since the viewer started. `downloaded` means the response body arrived.
   `first-page` is sent on the first page image load, once per document load. `retry` and `failed`

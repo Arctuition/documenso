@@ -6,7 +6,31 @@ type Stage = 'download' | 'parse' | 'render';
 type Reason = 'error' | 'timeout';
 type Event = 'downloaded' | 'first-page' | 'retry' | 'failed' | 'manual';
 
-export const PDF_IDLE_TIMEOUT = 15_000;
+const PDF_IDLE_TIMEOUT = 15_000;
+
+// Browsers can suspend PDF.js animation frames and workers while a tab is hidden.
+export const watchPdfIdle = (onTimeout: () => void) => {
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+
+  const progress = () => {
+    clearTimeout(timer);
+    if (!stopped && document.visibilityState === 'visible') {
+      timer = setTimeout(onTimeout, PDF_IDLE_TIMEOUT);
+    }
+  };
+
+  document.addEventListener('visibilitychange', progress);
+  progress();
+  return {
+    progress,
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', progress);
+    },
+  };
+};
 
 export const reportSigningPdf = (event: Event, stage: Stage, reason: Reason | 'ok', started: number) => {
   void fetch(formatPath(`/api/signing-pdf/${event}/${stage}/${reason}`), {
@@ -19,11 +43,20 @@ export const reportSigningPdf = (event: Event, stage: Stage, reason: Reason | 'o
 };
 
 // Reset the deadline on progress. A large contract can take much longer than 15s to download.
-const download = async (url: string, signal: AbortSignal, progress: () => void, retry: boolean) => {
-  const response = await fetch(url, { signal, cache: retry ? 'reload' : 'default' });
+const download = async (url: string, signal: AbortSignal, progress: () => void, retry: boolean, script = false) => {
+  const response = await fetch(url, {
+    signal,
+    cache: retry ? 'reload' : 'default',
+    redirect: script ? 'error' : 'follow',
+  });
 
   if (!response.ok) {
     throw new Error(`Failed to fetch PDF data: ${response.status}`);
+  }
+
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (script && type !== 'application/javascript' && type !== 'text/javascript') {
+    throw new Error('Unexpected PDF worker content type');
   }
 
   if (!response.body) {
@@ -36,7 +69,7 @@ const download = async (url: string, signal: AbortSignal, progress: () => void, 
   while (true) {
     const chunk = await reader.read();
     if (chunk.done) {
-      return new Blob(parts);
+      return new Blob(parts, { type });
     }
 
     progress();
@@ -44,29 +77,25 @@ const download = async (url: string, signal: AbortSignal, progress: () => void, 
   }
 };
 
-// Keep a failed CDN import out of PDF.js's shared fake-worker cache. A Worker entry
-// must be same-origin, so use the same module wrapper as PDF.js for the CDN.
-const startWorker = (retry: boolean, signal: AbortSignal) => {
+// Read the worker as a stream too. An opaque module import hides transfer progress.
+const startWorker = async (retry: boolean, signal: AbortSignal, progress: () => void) => {
   const src = new URL(workerSrc, window.location.href);
-  if (src.origin === location.origin) {
-    return new Worker(src, { type: 'module' });
+  // Both builds emit the same hashed filename, but the CDN may use a deployment prefix.
+  const path =
+    retry && src.origin !== location.origin ? formatPath(`/assets/${src.pathname.split('/').pop()}`) : src.href;
+  const script = await download(path, signal, progress, retry, true);
+  if (signal.aborted) {
+    return;
   }
-
-  if (retry) {
-    // The CDN can have a deployment prefix. Both builds emit the same hashed worker.
-    const local = formatPath(`/assets/${src.pathname.split('/').pop()}`);
-    return new Worker(local, { type: 'module' });
-  }
-
-  const wrapper = new Blob([`await import(${JSON.stringify(src.href)});`], { type: 'text/javascript' });
-  const url = URL.createObjectURL(wrapper);
+  progress();
+  const url = URL.createObjectURL(script);
   signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
   return new Worker(url, { type: 'module' });
 };
 
 export const loadSigningPdf = <T>(
   url: string,
-  read: (pdf: pdfjs.PDFDocumentProxy) => Promise<T>,
+  read: (pdf: pdfjs.PDFDocumentProxy, progress: () => void) => Promise<T>,
   onLoaded: (result: T, started: number) => void,
   onError: () => void,
 ) => {
@@ -78,7 +107,6 @@ export const loadSigningPdf = <T>(
     const controller = new AbortController();
     const { signal } = controller;
     let stage: Stage = 'download';
-    let timer: ReturnType<typeof setTimeout>;
     let task: pdfjs.PDFDocumentLoadingTask | undefined;
     let port: Worker | undefined;
     let worker: pdfjs.PDFWorker | undefined;
@@ -88,7 +116,7 @@ export const loadSigningPdf = <T>(
       if (signal.aborted) {
         return;
       }
-      clearTimeout(timer);
+      stop();
       controller.abort();
       const closeWorker = () => {
         worker?.destroy();
@@ -120,12 +148,7 @@ export const loadSigningPdf = <T>(
       }
     };
 
-    const progress = () => {
-      clearTimeout(timer);
-      if (!signal.aborted) {
-        timer = setTimeout(() => fail('timeout'), PDF_IDLE_TIMEOUT);
-      }
-    };
+    const { progress, stop } = watchPdfIdle(() => fail('timeout'));
 
     const load = async () => {
       if (!file) {
@@ -147,13 +170,16 @@ export const loadSigningPdf = <T>(
       }
 
       if (typeof Worker !== 'undefined') {
-        port = startWorker(retry, signal);
+        port = await startWorker(retry, signal, progress);
+        if (!port || signal.aborted) {
+          port?.terminate();
+          return;
+        }
         port.onerror = (event) => {
           event.preventDefault();
           fail('error');
         };
-        // A supplied port skips PDF.js's handshake. The CDN wrapper can receive
-        // messages before its dynamic import installs the document handler.
+        // A supplied port skips PDF.js's handshake. Wait for the worker to install its handler.
         const activePort = port;
         await new Promise<void>((resolve) => {
           activePort.addEventListener('message', () => resolve(), { once: true, signal });
@@ -162,6 +188,7 @@ export const loadSigningPdf = <T>(
         if (signal.aborted) {
           return;
         }
+        progress();
         worker = pdfjs.PDFWorker.create({ port });
       }
 
@@ -171,19 +198,19 @@ export const loadSigningPdf = <T>(
         return;
       }
 
-      const result = await read(pdf);
+      progress();
+      const result = await read(pdf, progress);
       if (!signal.aborted) {
         loaded = true;
         if (port) {
           port.onerror = null;
         }
-        clearTimeout(timer);
+        stop();
         file = undefined;
         onLoaded(result, started);
       }
     };
 
-    progress();
     void load().catch((error) => {
       if (!signal.aborted && error instanceof pdfjs.InvalidPDFException) {
         file = undefined;
