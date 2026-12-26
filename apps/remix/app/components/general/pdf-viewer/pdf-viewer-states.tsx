@@ -1,3 +1,4 @@
+import { Button } from '@documenso/ui/primitives/button';
 import { Spinner } from '@documenso/ui/primitives/spinner';
 import { Trans } from '@lingui/react/macro';
 
@@ -9,7 +10,7 @@ export const PdfViewerLoadingState = () => {
   );
 };
 
-export const PdfViewerErrorState = () => {
+export const PdfViewerErrorState = ({ onRetry }: { onRetry?: () => void }) => {
   return (
     <div className="flex h-[80vh] max-h-[60rem] flex-col items-center justify-center bg-white/50 dark:bg-background">
       <div className="text-center text-muted-foreground">
@@ -19,6 +20,11 @@ export const PdfViewerErrorState = () => {
         <p className="mt-1 text-sm">
           <Trans>Please try again or contact our support.</Trans>
         </p>
+        {onRetry && (
+          <Button type="button" className="mt-4" variant="outline" onClick={onRetry}>
+            <Trans>Retry</Trans>
+          </Button>
+        )}
       </div>
     </div>
   );

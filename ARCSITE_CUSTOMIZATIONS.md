@@ -118,6 +118,20 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   language and viewer have nonce-bearing module preloads and that the V2 renderer and
   verification modules are absent until needed. The `Signing asset fallback` log records
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
+- **Signing PDF recovery.** Once the signing screen mounts, URL-backed signing viewers retry a
+  stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
+  and resets on PDF or worker bytes, worker readiness, page metadata and PDF.js drawing progress.
+  The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
+  failures. Keep both worker copies available with a JavaScript MIME type. The first page retries
+  rendering independently. After a second failure, Retry recreates the document and worker
+  without reloading the surrounding signing form.
+- `POST /api/signing-pdf/:event/:stage/:reason` records `Signing PDF` with browser family/version
+  and elapsed milliseconds since the viewer started. `downloaded` means the response body arrived.
+  `first-page` is sent on the first page image load, once per document load. `retry` and `failed`
+  distinguish a recoverable attempt from an exhausted retry in download, parse or render.
+  `manual` records a Retry click. These are aggregate browser signals without signing links.
+  Check on test by stalling the PDF and the CDN worker separately, then blocking both attempts
+  and restoring the network before clicking Retry. The page should stay open throughout.
 - `npm run build` / `start` only build and run the remix app. `npm run build:prod` sets
   `NEXT_PUBLIC_ASSET_URL` (Vite `base`) to CloudFront and `CDN_S3_BUCKET`, and
   `apps/remix/.bin/build.sh` syncs hashed assets to that bucket. Both variables must be listed in
