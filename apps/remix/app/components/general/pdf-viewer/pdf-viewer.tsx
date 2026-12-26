@@ -462,7 +462,9 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
     let isCancelled = false;
 
     if (paused) {
-      setImageLoadingState((state) => (state === 'loaded' ? state : 'loading'));
+      // Never remount an undecodable image while waiting for a fresh render.
+      setImageUrl(lastLoadedImage.current);
+      setImageLoadingState(lastLoadedImage.current ? 'loaded' : 'loading');
       return;
     }
 

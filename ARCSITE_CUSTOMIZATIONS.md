@@ -127,8 +127,9 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   shared worker once from the in-memory PDF. Keep the virtual list and form mounted so the
   scroll position and signing fields survive. If a page still fails, offer Retry on that page
   and continue rendering the others. A failed high-resolution pass keeps the existing preview.
-  Only a failed worker restart needs a viewer-wide Retry. The V1 signature pad stays open if
-  its original page scrolls out of the virtual list.
+  Visible pages share one automatic restart and one failure report. Manual Retry also retries
+  other visible failed pages. Only a failed worker restart needs a viewer-wide Retry.
+  The V1 signature pad stays open if its original page scrolls out of the virtual list.
 - `POST /api/signing-pdf/:event/:stage/:reason` records `Signing PDF` with browser family/version
   and elapsed milliseconds since the viewer started. `downloaded` means the response body arrived.
   `first-page` is sent on the first page image load, once per document load. `retry` and `failed`

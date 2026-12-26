@@ -114,6 +114,8 @@ export const loadSigningPdf = <T>(
   let dispose: (restarting?: boolean) => void;
   const visiblePages = new Set<number>();
   const failedPages = new Map<number, number>();
+  let restartedPages = new Set<number>();
+  let failureReported = false;
   let firstPageShown = false;
   let pending: { page: number; since: number } | undefined;
   let status: SigningPages['status'] = 'watching';
@@ -124,6 +126,7 @@ export const loadSigningPdf = <T>(
       visiblePages.add(page);
     } else {
       visiblePages.delete(page);
+      restartedPages.delete(page);
     }
   };
 
@@ -136,6 +139,7 @@ export const loadSigningPdf = <T>(
     if (status !== 'watching') {
       return;
     }
+    restartedPages.delete(page);
     if (page === 1 && !firstPageShown) {
       firstPageShown = true;
       reportSigningPdf('first-page', 'render', 'ok', started);
@@ -147,6 +151,9 @@ export const loadSigningPdf = <T>(
   };
 
   const restart = () => {
+    // Siblings in the same viewport get the same recovery attempt, even if one finishes first.
+    restartedPages = new Set(visiblePages);
+    failureReported = false;
     publish('restarting');
     dispose(true);
     attempt(true);
@@ -157,14 +164,17 @@ export const loadSigningPdf = <T>(
       return;
     }
     const stage = page === 1 ? 'render' : 'page';
-    if (pending && (pending.page === page || visiblePages.has(pending.page))) {
+    if (pending?.page === page || restartedPages.has(page)) {
       // The worker restarted successfully. Only the page that still cannot draw needs Retry.
-      const pageStarted = pending.page === page ? pending.since : since;
+      const pageStarted = pending?.page === page ? pending.since : since;
       failedPages.set(page, pageStarted);
-      if (pending.page === page) {
+      if (pending?.page === page) {
         pending = undefined;
       }
-      reportSigningPdf('failed', stage, reason, pageStarted);
+      if (!failureReported) {
+        reportSigningPdf('failed', stage, reason, pageStarted);
+        failureReported = true;
+      }
       publish('watching');
       return;
     }
@@ -187,6 +197,9 @@ export const loadSigningPdf = <T>(
     }
 
     if (pending) {
+      for (const visible of visiblePages) {
+        failedPages.delete(visible);
+      }
       reportSigningPdf('manual', pending.page === 1 ? 'render' : 'page', 'ok', pending.since);
       restart();
     }
