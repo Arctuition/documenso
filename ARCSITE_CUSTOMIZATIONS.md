@@ -120,7 +120,7 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
 - **Signing PDF recovery.** Once the signing screen mounts, URL-backed signing viewers retry a
   stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
-  and resets when the PDF or worker receives bytes, the worker starts, or page metadata arrives.
+  and resets on PDF or worker bytes, worker readiness, page metadata and PDF.js drawing progress.
   The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
   failures. Keep both worker copies available with a JavaScript MIME type. The first page retries
   rendering independently. After a second failure, Retry recreates the document and worker

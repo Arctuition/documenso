@@ -421,6 +421,7 @@ const usePdfPageImage = ({ firstPage, pageNumber, pdf, scale, scaledWidth, scale
   const [imageUrl, setImageUrl] = useState('');
   const [renderAttempt, setRenderAttempt] = useState<'initial' | 'retry' | 'failed'>('initial');
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
+  const renderProgress = useRef<(() => void) | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const renderedResolutionRef = useRef<number | null>(null);
@@ -495,6 +496,12 @@ const usePdfPageImage = ({ firstPage, pageNumber, pdf, scale, scaledWidth, scale
           canvas,
         });
         renderTaskRef.current = currentTask;
+        if (firstPage) {
+          currentTask.onContinue = (resume: () => void) => {
+            renderProgress.current?.();
+            resume();
+          };
+        }
 
         await currentTask.promise;
 
@@ -543,7 +550,7 @@ const usePdfPageImage = ({ firstPage, pageNumber, pdf, scale, scaledWidth, scale
 
       cancelRenderTask();
     };
-  }, [pdf, pageNumber, scale, renderAttempt]);
+  }, [pdf, pageNumber, scale, renderAttempt, firstPage]);
 
   useEffect(() => {
     if (!firstPage || renderAttempt === 'failed') {
@@ -572,7 +579,12 @@ const usePdfPageImage = ({ firstPage, pageNumber, pdf, scale, scaledWidth, scale
       fail('error');
       return;
     }
-    return watchPdfIdle(() => fail('timeout')).stop;
+    const idle = watchPdfIdle(() => fail('timeout'));
+    renderProgress.current = idle.progress;
+    return () => {
+      renderProgress.current = null;
+      idle.stop();
+    };
   }, [firstPage, imageLoadingState, renderAttempt]);
 
   const imageProps = useMemo(
