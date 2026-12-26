@@ -315,7 +315,7 @@ export const DocumentSigningSignatureField = ({
     optionsRef.current.style.transform = 'translate(-50%, -100%)';
   }, [isMobile, showSignatureOptionsPopover]);
 
-  return (
+  const signatureField = (
     <DocumentSigningFieldContainer
       field={field}
       onPreSign={onPreSign}
@@ -444,7 +444,13 @@ export const DocumentSigningSignatureField = ({
           </div>
         </SheetContent>
       </Sheet>
+    </DocumentSigningFieldContainer>
+  );
 
+  // ArcSite: keep the open signature pad alive when its page is virtualized away.
+  return (
+    <>
+      {signatureField}
       <Dialog open={showSignatureModal} onOpenChange={setShowSignatureModal}>
         <DialogContent>
           <DialogTitle>
@@ -540,6 +546,6 @@ export const DocumentSigningSignatureField = ({
           </div>
         </SheetContent>
       </Sheet>
-    </DocumentSigningFieldContainer>
+    </>
   );
 };

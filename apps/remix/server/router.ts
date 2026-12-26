@@ -130,7 +130,7 @@ app.post('/api/signing-startup/:event{retry|ready|failed}/:reason{asset|timeout}
 });
 
 app.post(
-  '/api/signing-pdf/:event{downloaded|first-page|retry|failed|manual}/:stage{download|parse|render}/:reason{ok|error|timeout}',
+  '/api/signing-pdf/:event{downloaded|first-page|retry|failed|manual|recovered}/:stage{download|parse|render|page}/:reason{ok|error|timeout}',
   (c) => {
     const { event, stage, reason } = c.req.param();
     const elapsed = Number(c.req.header('X-Pdf-Elapsed-Ms'));

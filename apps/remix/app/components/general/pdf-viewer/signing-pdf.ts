@@ -2,9 +2,9 @@ import { formatPath } from '@documenso/lib/constants/app';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerSrc from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 
-type Stage = 'download' | 'parse' | 'render';
+type Stage = 'download' | 'parse' | 'render' | 'page';
 type Reason = 'error' | 'timeout';
-type Event = 'downloaded' | 'first-page' | 'retry' | 'failed' | 'manual';
+type Event = 'downloaded' | 'first-page' | 'retry' | 'failed' | 'manual' | 'recovered';
 
 const PDF_IDLE_TIMEOUT = 15_000;
 
@@ -93,15 +93,117 @@ const startWorker = async (retry: boolean, signal: AbortSignal, progress: () => 
   return new Worker(url, { type: 'module' });
 };
 
+export type SigningPages = {
+  status: 'watching' | 'restarting' | 'failed';
+  visibility: (page: number, visible: boolean) => void;
+  rendered: (page: number) => void;
+  stalled: (page: number, reason: Reason, since: number) => void;
+  failedPages: ReadonlySet<number>;
+  retry: (page?: number) => void;
+};
+
 export const loadSigningPdf = <T>(
   url: string,
   read: (pdf: pdfjs.PDFDocumentProxy, progress: () => void) => Promise<T>,
-  onLoaded: (result: T, started: number) => void,
+  onLoaded: (result: T) => void,
+  onPages: (pages: SigningPages) => void,
   onError: () => void,
 ) => {
   const started = performance.now();
   let file: Blob | undefined;
-  let dispose: () => void;
+  let dispose: (restarting?: boolean) => void;
+  const visiblePages = new Set<number>();
+  const failedPages = new Map<number, number>();
+  let restartedPages = new Set<number>();
+  let failureReported = false;
+  let firstPageShown = false;
+  let pending: { page: number; since: number } | undefined;
+  let status: SigningPages['status'] = 'watching';
+
+  // A single document worker serves all pages. Concurrent stalls must share one restart.
+  const visibility = (page: number, visible: boolean) => {
+    if (visible) {
+      visiblePages.add(page);
+    } else {
+      visiblePages.delete(page);
+      restartedPages.delete(page);
+    }
+  };
+
+  const publish = (next: SigningPages['status']) => {
+    status = next;
+    onPages({ status, visibility, rendered, stalled, retry, failedPages: new Set(failedPages.keys()) });
+  };
+
+  const rendered = (page: number) => {
+    if (status !== 'watching') {
+      return;
+    }
+    restartedPages.delete(page);
+    if (page === 1 && !firstPageShown) {
+      firstPageShown = true;
+      reportSigningPdf('first-page', 'render', 'ok', started);
+    }
+    if (pending?.page === page) {
+      reportSigningPdf('recovered', page === 1 ? 'render' : 'page', 'ok', pending.since);
+      pending = undefined;
+    }
+  };
+
+  const restart = () => {
+    // Siblings in the same viewport get the same recovery attempt, even if one finishes first.
+    restartedPages = new Set(visiblePages);
+    failureReported = false;
+    publish('restarting');
+    dispose(true);
+    attempt(true);
+  };
+
+  const stalled = (page: number, reason: Reason, since: number) => {
+    if (status !== 'watching' || !visiblePages.has(page) || failedPages.has(page)) {
+      return;
+    }
+    const stage = page === 1 ? 'render' : 'page';
+    if (pending?.page === page || restartedPages.has(page)) {
+      // The worker restarted successfully. Only the page that still cannot draw needs Retry.
+      const pageStarted = pending?.page === page ? pending.since : since;
+      failedPages.set(page, pageStarted);
+      if (pending?.page === page) {
+        pending = undefined;
+      }
+      if (!failureReported) {
+        reportSigningPdf('failed', stage, reason, pageStarted);
+        failureReported = true;
+      }
+      publish('watching');
+      return;
+    }
+
+    pending = { page, since };
+    reportSigningPdf('retry', stage, reason, since);
+    restart();
+  };
+
+  const retry = (page?: number) => {
+    if (page !== undefined) {
+      const since = failedPages.get(page);
+      if (status !== 'watching' || since === undefined) {
+        return;
+      }
+      failedPages.delete(page);
+      pending = { page, since };
+    } else if (status !== 'failed') {
+      return;
+    }
+
+    if (pending) {
+      for (const visible of visiblePages) {
+        failedPages.delete(visible);
+      }
+      reportSigningPdf('manual', pending.page === 1 ? 'render' : 'page', 'ok', pending.since);
+      restart();
+    }
+  };
 
   const attempt = (retry: boolean) => {
     const controller = new AbortController();
@@ -112,7 +214,7 @@ export const loadSigningPdf = <T>(
     let worker: pdfjs.PDFWorker | undefined;
     let loaded = false;
 
-    const cleanup = () => {
+    const cleanup = (restarting = false) => {
       if (signal.aborted) {
         return;
       }
@@ -123,7 +225,8 @@ export const loadSigningPdf = <T>(
         port?.terminate();
       };
       const destroyed = task?.destroy().catch(() => {});
-      if (loaded && destroyed) {
+      // A dead worker cannot acknowledge the PDF.js destroy message.
+      if (!restarting && loaded && destroyed) {
         void destroyed.then(closeWorker);
       } else {
         closeWorker();
@@ -138,9 +241,11 @@ export const loadSigningPdf = <T>(
       }
 
       cleanup();
-      reportSigningPdf(retry ? 'failed' : 'retry', stage, reason, started);
+      reportSigningPdf(retry ? 'failed' : 'retry', stage, reason, pending?.since ?? started);
 
-      if (retry) {
+      if (pending) {
+        publish('failed');
+      } else if (retry) {
         file = undefined;
         onError();
       } else {
@@ -206,8 +311,9 @@ export const loadSigningPdf = <T>(
           port.onerror = null;
         }
         stop();
-        file = undefined;
-        onLoaded(result, started);
+        // Keep the original bytes for page recovery without fetching another document.
+        onLoaded(result);
+        publish('watching');
       }
     };
 
@@ -220,5 +326,9 @@ export const loadSigningPdf = <T>(
   };
 
   attempt(false);
-  return () => dispose();
+  return () => {
+    visiblePages.clear();
+    file = undefined;
+    dispose();
+  };
 };
