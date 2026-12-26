@@ -152,6 +152,16 @@ export const loadSigningPdf = <T>(
           event.preventDefault();
           fail('error');
         };
+        // A supplied port skips PDF.js's handshake. The CDN wrapper can receive
+        // messages before its dynamic import installs the document handler.
+        const activePort = port;
+        await new Promise<void>((resolve) => {
+          activePort.addEventListener('message', () => resolve(), { once: true, signal });
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        if (signal.aborted) {
+          return;
+        }
         worker = pdfjs.PDFWorker.create({ port });
       }
 
