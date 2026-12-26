@@ -1,3 +1,4 @@
+import { cn } from '@documenso/ui/lib/utils';
 import { Button } from '@documenso/ui/primitives/button';
 import { Spinner } from '@documenso/ui/primitives/spinner';
 import { Trans } from '@lingui/react/macro';
@@ -13,7 +14,12 @@ export const PdfViewerLoadingState = () => {
 export const PdfViewerErrorState = ({ onRetry, inline = false }: { onRetry?: () => void; inline?: boolean }) => {
   return (
     <div
-      className={`flex flex-col items-center justify-center bg-white/50 dark:bg-background ${inline ? 'absolute inset-0' : 'h-[80vh] max-h-[60rem]'}`}
+      className={cn(
+        'flex flex-col items-center justify-center',
+        inline
+          ? 'sticky top-[35vh] z-40 mx-auto w-fit rounded-lg border bg-background p-4 shadow-sm'
+          : 'h-[80vh] max-h-[60rem] bg-white/50 dark:bg-background',
+      )}
     >
       <div className="text-center text-muted-foreground">
         <p>

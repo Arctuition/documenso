@@ -305,6 +305,7 @@ const VirtualizedPageList = ({
         position: 'relative',
       }}
     >
+      {recovery?.status === 'failed' && <PdfViewerErrorState inline onRetry={recovery.retry} />}
       {virtualItems.map((virtualItem) => {
         const index = virtualItem.index;
         const pageMeta = pages[index];
@@ -399,9 +400,7 @@ const PdfViewerPage = ({
         />
       )}
 
-      {recovery?.status === 'failed' && imageLoadingState !== 'loaded' ? (
-        <PdfViewerErrorState inline onRetry={recovery.retry} />
-      ) : (
+      {(recovery?.status !== 'failed' || imageLoadingState === 'loaded') && (
         <PdfViewerPageImage imageLoadingState={imageLoadingState} imageProps={imageProps} />
       )}
     </div>
