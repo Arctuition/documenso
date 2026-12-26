@@ -122,14 +122,17 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
   and resets on PDF or worker bytes, worker readiness, page metadata and PDF.js drawing progress.
   The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
-  failures. Keep both worker copies available with a JavaScript MIME type. The first page retries
-  rendering independently. After a second failure, Retry recreates the document and worker
-  without reloading the surrounding signing form.
+  failures. Keep both worker copies available with a JavaScript MIME type. Only visible pages
+  start a render watchdog. On an error or 15 seconds without drawing progress, rebuild the
+  shared worker once from the in-memory PDF. Keep the virtual list and form mounted so the
+  scroll position and signing fields survive. A second failure offers an inline Retry button.
 - `POST /api/signing-pdf/:event/:stage/:reason` records `Signing PDF` with browser family/version
   and elapsed milliseconds since the viewer started. `downloaded` means the response body arrived.
   `first-page` is sent on the first page image load, once per document load. `retry` and `failed`
   distinguish a recoverable attempt from an exhausted retry in download, parse or render.
-  `manual` records a Retry click. These are aggregate browser signals without signing links.
+  Render events use `render` for page one and `page` for later pages. `manual` records a Retry
+  click. `recovered` means the affected page image loaded after a retry. No per-page success
+  traffic is sent for normal scrolling. These are aggregate signals without signing links or page numbers.
   Check on test by stalling the PDF and the CDN worker separately, then blocking both attempts
   and restoring the network before clicking Retry. The page should stay open throughout.
 - `npm run build` / `start` only build and run the remix app. `npm run build:prod` sets

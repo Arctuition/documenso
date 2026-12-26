@@ -10,9 +10,11 @@ export const PdfViewerLoadingState = () => {
   );
 };
 
-export const PdfViewerErrorState = ({ onRetry }: { onRetry?: () => void }) => {
+export const PdfViewerErrorState = ({ onRetry, inline = false }: { onRetry?: () => void; inline?: boolean }) => {
   return (
-    <div className="flex h-[80vh] max-h-[60rem] flex-col items-center justify-center bg-white/50 dark:bg-background">
+    <div
+      className={`flex flex-col items-center justify-center bg-white/50 dark:bg-background ${inline ? 'absolute inset-0' : 'h-[80vh] max-h-[60rem]'}`}
+    >
       <div className="text-center text-muted-foreground">
         <p>
           <Trans>Something went wrong while loading the document.</Trans>
