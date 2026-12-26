@@ -34,7 +34,8 @@ diff changes how any of these behave:
   Content-Security-Policy;
 - stored data: any migration, or a script that rewrites or deletes rows;
 - an upstream merge or upgrade. When `gh pr diff` refuses because the diff is too
-  large, it is one of these.
+  large, it is one of these;
+- GitHub Actions that receive credentials, and this list.
 
 Everything else is **standard**, including styling that leaves fields usable,
 translations, tests and admin pages. High-risk PRs get a deeper review, and the
