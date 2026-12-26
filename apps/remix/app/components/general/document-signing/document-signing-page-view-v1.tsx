@@ -276,6 +276,7 @@ export const DocumentSigningPageViewV1 = ({
           style={headerHeight ? { paddingTop: headerHeight + 12 } : undefined}
         >
           <PDFViewerLazy
+            signing
             key={document.envelopeItems[0]?.id}
             data={getDocumentDataUrlForPdfViewer({
               envelopeId: document.envelopeId,

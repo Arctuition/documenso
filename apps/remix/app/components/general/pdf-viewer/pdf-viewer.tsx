@@ -14,6 +14,7 @@ import type { ScrollTarget } from '../virtual-list/use-virtual-list';
 import { useVirtualList } from '../virtual-list/use-virtual-list';
 import { PdfViewerPageImage } from './pdf-viewer-page-image';
 import { PdfViewerErrorState, PdfViewerLoadingState } from './pdf-viewer-states';
+import { loadSigningPdf, PDF_IDLE_TIMEOUT, reportSigningPdf } from './signing-pdf';
 import { useScrollToPage } from './use-scroll-to-page';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -25,12 +26,20 @@ type PageMeta = {
 
 type LoadingState = 'loading' | 'loaded' | 'error';
 
+const readPages = (pdf: pdfjsLib.PDFDocumentProxy) =>
+  pMap(Array.from({ length: pdf.numPages }), async (_, index) => {
+    const page = await pdf.getPage(index + 1);
+    const { width, height } = page.getViewport({ scale: 1 });
+    return { width, height };
+  });
+
 const LOW_RENDER_RESOLUTION = 1;
 const HIGH_RENDER_RESOLUTION = 2;
 const IDLE_RENDER_DELAY = 200;
 
 export type PDFViewerProps = {
   className?: string;
+  signing?: boolean;
 
   /**
    * The PDF data to render.
@@ -61,6 +70,7 @@ export type PDFViewerProps = {
 
 export default function PDFViewer({
   className,
+  signing = false,
   data,
   scrollParentRef,
   onDocumentLoad,
@@ -73,6 +83,8 @@ export default function PDFViewer({
 
   const $el = useRef<HTMLDivElement>(null);
 
+  const [reload, setReload] = useState(0);
+  const firstPage = useRef<number | null>(null);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
 
   const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -82,6 +94,28 @@ export default function PDFViewer({
   useEffect(() => {
     if (!data) {
       return;
+    }
+
+    if (signing && typeof data === 'string') {
+      setLoadingState('loading');
+      setPages([]);
+      const stop = loadSigningPdf(
+        data,
+        async (pdf) => ({ pdf, pages: await readPages(pdf) }),
+        (result, started) => {
+          pdfRef.current = result.pdf;
+          setPages(result.pages);
+          firstPage.current = started;
+          setLoadingState('loaded');
+        },
+        () => setLoadingState('error'),
+      );
+
+      return () => {
+        stop();
+        firstPage.current = null;
+        pdfRef.current = null;
+      };
     }
 
     let isCancelled = false;
@@ -126,16 +160,7 @@ export default function PDFViewer({
         // eslint-disable-next-line require-atomic-updates
         pdfRef.current = loadedPdf;
 
-        // Fetch the pages
-        const pages = await pMap(Array.from({ length: loadedPdf.numPages }), async (_, pageIndex) => {
-          const page = await loadedPdf.getPage(pageIndex + 1);
-          const viewport = page.getViewport({ scale: 1 });
-
-          return {
-            width: viewport.width,
-            height: viewport.height,
-          };
-        });
+        const pages = await readPages(loadedPdf);
 
         if (isCancelled) {
           return;
@@ -175,7 +200,7 @@ export default function PDFViewer({
         pdfRef.current = null;
       }
     };
-  }, [data]);
+  }, [data, signing, reload]);
 
   // Notify when document is loaded
   useEffect(() => {
@@ -183,6 +208,11 @@ export default function PDFViewer({
       onDocumentLoad();
     }
   }, [loadingState, onDocumentLoad]);
+
+  const retryDocument = () => {
+    reportSigningPdf('manual', 'download', 'ok', performance.now());
+    setReload((n) => n + 1);
+  };
 
   const isLoading = loadingState === 'loading';
   const hasError = loadingState === 'error';
@@ -203,11 +233,12 @@ export default function PDFViewer({
       {isLoading && <PdfViewerLoadingState />}
 
       {/* Error State */}
-      {hasError && <PdfViewerErrorState />}
+      {hasError && <PdfViewerErrorState onRetry={signing ? retryDocument : undefined} />}
 
       {/* Loaded State */}
       {loadingState === 'loaded' && pages.length > 0 && pdfRef.current && (
         <VirtualizedPageList
+          firstPage={signing && typeof data === 'string' ? firstPage : undefined}
           scrollParentRef={scrollParentRef}
           constraintRef={$el}
           numPages={pages.length}
@@ -221,6 +252,7 @@ export default function PDFViewer({
 }
 
 type VirtualizedPageListProps = {
+  firstPage?: React.RefObject<number | null>;
   scrollParentRef: ScrollTarget;
   constraintRef: React.RefObject<HTMLDivElement | null>;
   pages: PageMeta[];
@@ -230,6 +262,7 @@ type VirtualizedPageListProps = {
 };
 
 const VirtualizedPageList = ({
+  firstPage,
   scrollParentRef,
   constraintRef,
   pages,
@@ -296,6 +329,7 @@ const VirtualizedPageList = ({
             }}
           >
             <PdfViewerPage
+              firstPage={index === 0 ? firstPage : undefined}
               unscaledWidth={pageMeta.width}
               unscaledHeight={pageMeta.height}
               scaledWidth={scaledWidth}
@@ -313,6 +347,7 @@ const VirtualizedPageList = ({
 };
 
 type PdfViewerPageProps = {
+  firstPage?: VirtualizedPageListProps['firstPage'];
   pageNumber: number;
   pdf: pdfjsLib.PDFDocumentProxy;
   unscaledWidth: number;
@@ -324,6 +359,7 @@ type PdfViewerPageProps = {
 };
 
 const PdfViewerPage = ({
+  firstPage,
   pageNumber,
   pdf,
   unscaledWidth,
@@ -333,7 +369,8 @@ const PdfViewerPage = ({
   scale,
   customPageRenderer: CustomPageRenderer,
 }: PdfViewerPageProps) => {
-  const { imageProps, imageLoadingState } = usePdfPageImage({
+  const { imageProps, imageLoadingState, retryPage } = usePdfPageImage({
+    firstPage,
     pageNumber,
     pdf,
     unscaledWidth,
@@ -358,7 +395,11 @@ const PdfViewerPage = ({
         />
       )}
 
-      <PdfViewerPageImage imageLoadingState={imageLoadingState} imageProps={imageProps} />
+      {firstPage && imageLoadingState === 'error' ? (
+        <PdfViewerErrorState onRetry={retryPage} />
+      ) : (
+        <PdfViewerPageImage imageLoadingState={imageLoadingState} imageProps={imageProps} />
+      )}
     </div>
   );
 };
@@ -366,12 +407,13 @@ const PdfViewerPage = ({
 /**
  * Manages rendering a page from a pdf.
  */
-const usePdfPageImage = ({ pageNumber, pdf, scale, scaledWidth, scaledHeight }: PdfViewerPageProps) => {
+const usePdfPageImage = ({ firstPage, pageNumber, pdf, scale, scaledWidth, scaledHeight }: PdfViewerPageProps) => {
   const analytics = useAnalytics();
 
   const [imageLoadingState, setImageLoadingState] = useState<ImageLoadingState>('loading');
 
   const [imageUrl, setImageUrl] = useState('');
+  const [renderAttempt, setRenderAttempt] = useState<'initial' | 'retry' | 'failed'>('initial');
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -381,6 +423,10 @@ const usePdfPageImage = ({ pageNumber, pdf, scale, scaledWidth, scaledHeight }: 
 
   useEffect(() => {
     let isCancelled = false;
+
+    if (renderAttempt === 'failed') {
+      return;
+    }
 
     const cancelRenderTask = () => {
       if (!renderTaskRef.current) {
@@ -491,7 +537,46 @@ const usePdfPageImage = ({ pageNumber, pdf, scale, scaledWidth, scaledHeight }: 
 
       cancelRenderTask();
     };
-  }, [pdf, pageNumber, scale]);
+  }, [pdf, pageNumber, scale, renderAttempt]);
+
+  const retryPage = () => {
+    reportSigningPdf('manual', 'render', 'ok', performance.now());
+    renderedResolutionRef.current = null;
+    setImageUrl('');
+    setImageLoadingState('loading');
+    setRenderAttempt('initial');
+  };
+
+  useEffect(() => {
+    if (!firstPage || renderAttempt === 'failed') {
+      return;
+    }
+
+    const started = firstPage.current;
+    if (imageLoadingState === 'loaded') {
+      if (started !== null) {
+        firstPage.current = null;
+        reportSigningPdf('first-page', 'render', 'ok', started);
+      }
+      return;
+    }
+
+    const fail = (reason: 'error' | 'timeout') => {
+      const retry = renderAttempt === 'initial';
+      reportSigningPdf(retry ? 'retry' : 'failed', 'render', reason, started ?? performance.now());
+      renderedResolutionRef.current = null;
+      setImageUrl('');
+      setImageLoadingState(retry ? 'loading' : 'error');
+      setRenderAttempt(retry ? 'retry' : 'failed');
+    };
+
+    if (imageLoadingState === 'error') {
+      fail('error');
+      return;
+    }
+    const timer = setTimeout(() => fail('timeout'), PDF_IDLE_TIMEOUT);
+    return () => clearTimeout(timer);
+  }, [firstPage, imageLoadingState, renderAttempt]);
 
   const imageProps = useMemo(
     (): React.ImgHTMLAttributes<HTMLImageElement> & Record<string, unknown> & { alt: '' } => ({
@@ -511,5 +596,6 @@ const usePdfPageImage = ({ pageNumber, pdf, scale, scaledWidth, scaledHeight }: 
   return {
     imageProps,
     imageLoadingState,
+    retryPage,
   };
 };

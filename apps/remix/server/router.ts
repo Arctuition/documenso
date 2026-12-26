@@ -119,13 +119,27 @@ app.use('/api/v2/*', apiV2RateLimitMiddleware);
 app.use(`/api/v2-beta/*`, cors());
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
 
+const signingBrowser = (ua: string) =>
+  ua.match(/Edg\/\d+/)?.[0] ?? ua.match(/(?:CriOS|Chrome|Firefox|FxiOS|Version)\/\d+/)?.[0];
+
 app.post('/api/signing-startup/:event{retry|ready|failed}/:reason{asset|timeout}', (c) => {
   const { event, reason } = c.req.param();
-  const ua = c.req.header('user-agent') ?? '';
-  const browser = ua.match(/Edg\/\d+/)?.[0] ?? ua.match(/(?:CriOS|Chrome|Firefox|FxiOS|Version)\/\d+/)?.[0];
+  const browser = signingBrowser(c.req.header('user-agent') ?? '');
   logger.info({ event, reason, browser }, 'Signing asset fallback');
   return c.body(null, 204);
 });
+
+app.post(
+  '/api/signing-pdf/:event{downloaded|first-page|retry|failed|manual}/:stage{download|parse|render}/:reason{ok|error|timeout}',
+  (c) => {
+    const { event, stage, reason } = c.req.param();
+    const elapsed = Number(c.req.header('X-Pdf-Elapsed-Ms'));
+    const elapsedMs = Number.isSafeInteger(elapsed) && elapsed >= 0 ? elapsed : undefined;
+    const browser = signingBrowser(c.req.header('user-agent') ?? '');
+    logger.info({ event, stage, reason, elapsedMs, browser }, 'Signing PDF');
+    return c.body(null, 204);
+  },
+);
 
 // Auth server.
 app.route('/api/auth', auth);
