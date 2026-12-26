@@ -12,6 +12,8 @@ import { ServerRouter } from 'react-router';
 import { getRequestLanguage } from './utils/get-request-language.server';
 import { nonceContext } from './utils/nonce';
 
+declare const __SIGNING_ASSETS__: { viewer: string; locales: Record<string, string> };
+
 export const streamTimeout = 5_000;
 
 export default async function handleRequest(
@@ -24,6 +26,23 @@ export default async function handleRequest(
   const language = await getRequestLanguage(request);
 
   await dynamicActivate(language);
+
+  // Use React Router's nonce-bearing modulepreloads. The manifest is shared across requests.
+  const signing = routerContext.staticHandlerContext.loaderData['routes/_recipient+/sign.$token+/_index'];
+
+  if (signing && typeof __SIGNING_ASSETS__ !== 'undefined') {
+    const { manifest } = routerContext;
+    const { viewer, locales } = __SIGNING_ASSETS__;
+    const preload = [locales[language], viewer].filter(Boolean);
+
+    routerContext = {
+      ...routerContext,
+      manifest: {
+        ...manifest,
+        entry: { ...manifest.entry, imports: [...preload, ...manifest.entry.imports] },
+      },
+    };
+  }
 
   // Threaded into ServerRouter so React Router applies the nonce to the
   // scripts it injects (route manifest, hydration data, module preloads).

@@ -8,7 +8,7 @@ import { getOrganisationSession } from '@documenso/trpc/server/organisation-rout
 import { Toaster } from '@documenso/ui/primitives/toaster';
 import { TooltipProvider } from '@documenso/ui/primitives/tooltip';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v7';
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect } from 'react';
 import {
   data,
   isRouteErrorResponse,
@@ -122,15 +122,11 @@ export function LayoutContent({ children }: { children: React.ReactNode }) {
   const matches = useMatches();
   const isRecipientRoute = matches.some((m) => m.id?.startsWith('routes/_recipient+'));
 
-  const isSigning = matches.some((match) => match.id === 'routes/_recipient+/sign.$token+/_index');
+  const isSigning = matches.some(
+    (match) => match.id === 'routes/_recipient+/sign.$token+/_index' && match.loaderData != null,
+  );
   const fallback = new URLSearchParams(useLocation().search).get('signingFallback');
   const watchSigning = isSigning && (/^https?:/.test(stylesheet) || fallback === 'asset' || fallback === 'timeout');
-
-  useLayoutEffect(() => {
-    if (watchSigning) {
-      window.dispatchEvent(new Event('signing:ready'));
-    }
-  }, [watchSigning]);
 
   return (
     // `suppressHydrationWarning` because `remix-themes` intentionally mutates

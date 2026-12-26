@@ -8,8 +8,8 @@ import { Trans } from '@lingui/react/macro';
 import { ChevronLeft } from 'lucide-react';
 import { useEffect } from 'react';
 import { isRouteErrorResponse, Link, Outlet } from 'react-router';
-import { Header as AuthenticatedHeader } from '~/components/general/app-header';
 import { GenericErrorLayout } from '~/components/general/generic-error-layout';
+import { RecipientHeader } from '~/components/general/recipient-header';
 import type { Route } from './+types/_layout';
 
 export function meta() {
@@ -36,7 +36,7 @@ export default function RecipientLayout({ matches }: Route.ComponentProps) {
 
   return (
     <div className="min-h-screen">
-      {!hideHeader && sessionData?.user && <AuthenticatedHeader />}
+      {!hideHeader && sessionData?.user && <RecipientHeader />}
 
       <main
         className={cn({

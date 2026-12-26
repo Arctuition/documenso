@@ -1,4 +1,3 @@
-import signingCelebration from '@documenso/assets/images/signing-celebration.png';
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import {
   expiredCscBlockingErrorCookieHeader,
@@ -6,7 +5,6 @@ import {
 } from '@documenso/ee/server-only/signing/csc/cookies/blocking-error-cookie';
 import { readCscSadSessionFromRequest } from '@documenso/ee/server-only/signing/csc/cookies/sad-session-cookie';
 import { readCscServiceSessionFromRequest } from '@documenso/ee/server-only/signing/csc/cookies/service-session-cookie';
-import { EnvelopeRenderProvider } from '@documenso/lib/client-only/providers/envelope-render-provider';
 import { useOptionalSession } from '@documenso/lib/client-only/providers/session';
 import { IS_INSTANCE_CSC_MODE } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
@@ -30,25 +28,18 @@ import { isTspEnvelope } from '@documenso/lib/types/signature-level';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { SigningCard3D } from '@documenso/ui/components/signing-card';
-import { Trans } from '@lingui/react/macro';
+import { SpinnerBox } from '@documenso/ui/primitives/spinner';
 import { DocumentSigningOrder, DocumentStatus, RecipientRole, SigningStatus } from '@prisma/client';
-import { Clock8 } from 'lucide-react';
-import { Link, redirect } from 'react-router';
+import { lazy, Suspense, useLayoutEffect } from 'react';
+import { redirect } from 'react-router';
 import { getOptionalLoaderContext } from 'server/utils/get-loader-session';
 import { match } from 'ts-pattern';
 
-import { Header as AuthenticatedHeader } from '~/components/general/app-header';
-import { CscRecipientBlockedPage } from '~/components/general/document-signing/csc-recipient-blocked-page';
-import { CscRecipientSigningInProgressPage } from '~/components/general/document-signing/csc-recipient-signing-in-progress-page';
-import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
 import { DocumentSigningPageViewV1 } from '~/components/general/document-signing/document-signing-page-view-v1';
-import { DocumentSigningPageViewV2 } from '~/components/general/document-signing/document-signing-page-view-v2';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
-import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
-import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { RecipientBranding } from '~/components/general/recipient-branding';
+import { RecipientHeader } from '~/components/general/recipient-header';
 import { useCspNonce } from '~/utils/nonce';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
@@ -405,30 +396,69 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   } as const);
 }
 
+const SigningPageV2 = lazy(() =>
+  import('~/components/general/document-signing/signing-page-v2').then((m) => ({ default: m.SigningPageV2 })),
+);
+
+const SigningCancelled = lazy(() =>
+  import('~/components/general/document-signing/signing-cancelled').then((m) => ({ default: m.SigningCancelled })),
+);
+
+const DocumentSigningAuthPageView = lazy(() =>
+  import('~/components/general/document-signing/document-signing-auth-page').then((m) => ({
+    default: m.DocumentSigningAuthPageView,
+  })),
+);
+
+const DocumentSigningSenderDisabledPage = lazy(() =>
+  import('~/components/general/document-signing/document-signing-sender-disabled-page').then((m) => ({
+    default: m.DocumentSigningSenderDisabledPage,
+  })),
+);
+
 export default function SigningPage() {
+  return (
+    <Suspense fallback={<SpinnerBox className="min-h-screen" />}>
+      <SigningContent />
+    </Suspense>
+  );
+}
+
+const SigningContent = () => {
   const data = useSuperLoaderData<typeof loader>();
   const cspNonce = useCspNonce();
+
+  // The root layout can mount while the requested signing screen is still loading.
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event('signing:ready'));
+  }, []);
 
   if (data.isSenderDisabled) {
     return <DocumentSigningSenderDisabledPage />;
   }
 
+  const { version, payload } = data;
+
   return (
     <>
       <RecipientBranding branding={data.branding} cspNonce={cspNonce} />
-      {data.version === 2 ? <SigningPageV2 data={data.payload} /> : <SigningPageV1 data={data.payload} />}
+      {!payload.isDocumentAccessValid ? (
+        <DocumentSigningAuthPageView email={payload.recipientEmail} emailHasAccount={!!payload.recipientHasAccount} />
+      ) : version === 2 ? (
+        <SigningPageV2 data={payload} />
+      ) : (
+        <SigningPageV1 data={payload} />
+      )}
     </>
   );
-}
+};
 
-const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loader>> }) => {
+type SigningDataV1 = Extract<Awaited<ReturnType<typeof handleV1Loader>>, { isDocumentAccessValid: true }>;
+export type SigningDataV2 = Extract<Awaited<ReturnType<typeof handleV2Loader>>, { isDocumentAccessValid: true }>;
+
+const SigningPageV1 = ({ data }: { data: SigningDataV1 }) => {
   const { sessionData } = useOptionalSession();
-
   const user = sessionData?.user;
-
-  if (!data.isDocumentAccessValid) {
-    return <DocumentSigningAuthPageView email={data.recipientEmail} emailHasAccount={!!data.recipientHasAccount} />;
-  }
 
   const {
     document,
@@ -445,50 +475,7 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
   } = data;
 
   if (document.deletedAt || document.status === DocumentStatus.REJECTED) {
-    return (
-      <div className="-mx-4 flex max-w-[100vw] flex-col items-center overflow-x-hidden px-4 pt-16 md:-mx-8 md:px-8 lg:pt-16 xl:pt-24">
-        <SigningCard3D
-          name={recipient.name}
-          signature={recipientSignature}
-          signingCelebrationImage={signingCelebration}
-        />
-
-        <div className="relative mt-2 flex w-full flex-col items-center">
-          <div className="mt-8 flex items-center text-center text-red-600">
-            <Clock8 className="mr-2 h-5 w-5" />
-            <span className="text-sm">
-              <Trans>Document Cancelled</Trans>
-            </span>
-          </div>
-
-          <h2 className="mt-6 max-w-[35ch] text-center font-semibold text-2xl leading-normal md:text-3xl lg:text-4xl">
-            <Trans>
-              <span className="mt-1.5 block">"{document.title}"</span> is no longer available to sign
-            </Trans>
-          </h2>
-
-          <p className="mt-2.5 max-w-[60ch] text-center font-medium text-muted-foreground/60 text-sm md:text-base">
-            <Trans>This document has been cancelled by the owner.</Trans>
-          </p>
-
-          {user ? (
-            <Link to="/" className="mt-36 text-documenso-700 hover:text-documenso-600">
-              <Trans>Go Back Home</Trans>
-            </Link>
-          ) : (
-            <p className="mt-36 text-muted-foreground/60 text-sm">
-              <Trans>
-                Want to send slick signing links like this one?{' '}
-                <Link to="https://documenso.com" className="text-documenso-700 hover:text-documenso-600">
-                  Check out Documenso
-                </Link>
-                .
-              </Trans>
-            </p>
-          )}
-        </div>
-      </div>
-    );
+    return <SigningCancelled name={recipient.name} title={document.title} signature={recipientSignature} />;
   }
 
   return (
@@ -501,7 +488,7 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
       drawSignatureEnabled={document.documentMeta?.drawSignatureEnabled}
     >
       <DocumentSigningAuthProvider documentAuthOptions={document.authOptions} recipient={recipient} user={user}>
-        {sessionData?.user && <AuthenticatedHeader />}
+        {sessionData?.user && <RecipientHeader />}
 
         {/* ArcSite: the V1 page has its own fixed header, so no top margin and slimmer gutters on phones. */}
         <div className="mb-8 px-2 sm:px-4 md:mb-12 md:px-8">
@@ -519,96 +506,5 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
         </div>
       </DocumentSigningAuthProvider>
     </DocumentSigningProvider>
-  );
-};
-
-const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loader>> }) => {
-  const { sessionData } = useOptionalSession();
-  const user = sessionData?.user;
-
-  if (!data.isDocumentAccessValid) {
-    return <DocumentSigningAuthPageView email={data.recipientEmail} emailHasAccount={!!data.recipientHasAccount} />;
-  }
-
-  if ('csc' in data && data.csc?.state === 'blocked') {
-    return <CscRecipientBlockedPage code={data.csc.code} recipientToken={data.envelopeForSigning.recipient.token} />;
-  }
-
-  if ('csc' in data && data.csc?.state === 'signing-in-progress') {
-    return (
-      <CscRecipientSigningInProgressPage
-        sessionId={data.csc.sessionId}
-        recipientToken={data.envelopeForSigning.recipient.token}
-      />
-    );
-  }
-
-  const { envelope, recipientSignature, recipient } = data.envelopeForSigning;
-
-  if (envelope.deletedAt || envelope.status === DocumentStatus.REJECTED) {
-    return (
-      <div className="-mx-4 flex max-w-[100vw] flex-col items-center overflow-x-hidden px-4 pt-16 md:-mx-8 md:px-8 lg:pt-16 xl:pt-24">
-        <SigningCard3D
-          name={recipient.name}
-          signature={recipientSignature || undefined}
-          signingCelebrationImage={signingCelebration}
-        />
-
-        <div className="relative mt-2 flex w-full flex-col items-center">
-          <div className="mt-8 flex items-center text-center text-red-600">
-            <Clock8 className="mr-2 h-5 w-5" />
-            <span className="text-sm">
-              <Trans>Document Cancelled</Trans>
-            </span>
-          </div>
-
-          <h2 className="mt-6 max-w-[35ch] text-center font-semibold text-2xl leading-normal md:text-3xl lg:text-4xl">
-            <Trans>
-              <span className="mt-1.5 block">"{envelope.title}"</span> is no longer available to sign
-            </Trans>
-          </h2>
-
-          <p className="mt-2.5 max-w-[60ch] text-center font-medium text-muted-foreground/60 text-sm md:text-base">
-            <Trans>This document has been cancelled by the owner.</Trans>
-          </p>
-
-          {user ? (
-            <Link to="/" className="mt-36 text-documenso-700 hover:text-documenso-600">
-              <Trans>Go Back Home</Trans>
-            </Link>
-          ) : (
-            <p className="mt-36 text-muted-foreground/60 text-sm">
-              <Trans>
-                Want to send slick signing links like this one?{' '}
-                <Link to="https://documenso.com" className="text-documenso-700 hover:text-documenso-600">
-                  Check out Documenso
-                </Link>
-                .
-              </Trans>
-            </p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <EnvelopeSigningProvider
-      envelopeData={data.envelopeForSigning}
-      email={recipient.email}
-      fullName={user?.email === recipient.email ? user?.name : recipient.name}
-      signature={user?.email === recipient.email ? user?.signature : undefined}
-    >
-      <DocumentSigningAuthProvider documentAuthOptions={envelope.authOptions} recipient={recipient} user={user}>
-        <EnvelopeRenderProvider
-          version="current"
-          envelope={envelope}
-          envelopeItems={envelope.envelopeItems}
-          token={recipient.token}
-        >
-          <DocumentSigningPageViewV2 />
-        </EnvelopeRenderProvider>
-      </DocumentSigningAuthProvider>
-    </EnvelopeSigningProvider>
   );
 };

@@ -9,11 +9,15 @@ import type {
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { trpc } from '@documenso/trpc/react';
+import { SpinnerBox } from '@documenso/ui/primitives/spinner';
 import { type Envelope, FieldType, type Passkey, type Recipient } from '@prisma/client';
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState } from 'react';
 
 import type { DocumentSigningAuthDialogProps } from './document-signing-auth-dialog';
-import { DocumentSigningAuthDialog } from './document-signing-auth-dialog';
+
+const DocumentSigningAuthDialog = lazy(() =>
+  import('./document-signing-auth-dialog').then((m) => ({ default: m.DocumentSigningAuthDialog })),
+);
 
 type PasskeyData = {
   passkeys: Omit<Passkey, 'credentialId' | 'credentialPublicKey'>[];
@@ -207,13 +211,15 @@ export const DocumentSigningAuthProvider = ({
       {children}
 
       {documentAuthDialogPayload && derivedRecipientActionAuth && (
-        <DocumentSigningAuthDialog
-          open={true}
-          onOpenChange={() => setDocumentAuthDialogPayload(null)}
-          onReauthFormSubmit={documentAuthDialogPayload.onReauthFormSubmit}
-          actionTarget={documentAuthDialogPayload.actionTarget}
-          availableAuthTypes={derivedRecipientActionAuth}
-        />
+        <Suspense fallback={<SpinnerBox className="py-6" />}>
+          <DocumentSigningAuthDialog
+            open={true}
+            onOpenChange={() => setDocumentAuthDialogPayload(null)}
+            onReauthFormSubmit={documentAuthDialogPayload.onReauthFormSubmit}
+            actionTarget={documentAuthDialogPayload.actionTarget}
+            availableAuthTypes={derivedRecipientActionAuth}
+          />
+        </Suspense>
       )}
     </DocumentSigningAuthContext.Provider>
   );

@@ -19,24 +19,26 @@ import {
 } from '@documenso/ui/primitives/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@documenso/ui/primitives/form/form';
 import { Input } from '@documenso/ui/primitives/input';
+import { SpinnerBox } from '@documenso/ui/primitives/spinner';
 import { useToast } from '@documenso/ui/primitives/use-toast';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { Field, Recipient } from '@prisma/client';
 import { RecipientRole } from '@prisma/client';
 import type { ReactNode } from 'react';
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { match } from 'ts-pattern';
 import { z } from 'zod';
 
 import { useEmbedSigningContext } from '~/components/embed/embed-signing-context';
-import { AccessAuth2FAForm } from '~/components/general/document-signing/access-auth-2fa-form';
 import { DocumentSigningDisclosure } from '~/components/general/document-signing/document-signing-disclosure';
 
 import { getSigningCompletionErrorMessage } from '~/utils/toast-error-messages';
 
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
+
+const AccessAuth2FAForm = lazy(() => import('./access-auth-2fa-form').then((m) => ({ default: m.AccessAuth2FAForm })));
 
 export type DocumentSigningCompleteDialogProps = {
   isSubmitting: boolean;
@@ -291,11 +293,13 @@ export const DocumentSigningCompleteDialog = ({
         {match({ hasChildren: Boolean(children), showTwoFactorForm })
           .with({ hasChildren: true }, () => children)
           .with({ showTwoFactorForm: true }, () => (
-            <AccessAuth2FAForm
-              token={recipient.token}
-              error={twoFactorValidationError}
-              onSubmit={onTwoFactorFormSubmit}
-            />
+            <Suspense fallback={<SpinnerBox className="py-6" />}>
+              <AccessAuth2FAForm
+                token={recipient.token}
+                error={twoFactorValidationError}
+                onSubmit={onTwoFactorFormSubmit}
+              />
+            </Suspense>
           ))
           .otherwise(() => (
             <fieldset disabled={form.formState.isSubmitting} className="border-none p-0">
