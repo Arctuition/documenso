@@ -131,7 +131,11 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   other visible failed pages. Only a failed worker restart needs a viewer-wide Retry.
   The V1 signature pad stays open if its original page scrolls out of the virtual list.
 - `POST /api/signing-pdf/:event/:stage/:reason` records `Signing PDF` with browser family/version
-  and elapsed milliseconds since the viewer started. `downloaded` means the response body arrived.
+  and elapsed milliseconds. Initial loading events, including `downloaded` and `first-page`,
+  measure from the start of the viewer load. Page recovery events measure from when the
+  visible page began waiting for a render, including failures during a worker restart.
+  An immediate drawing error can report 0 ms even after a long download. A manual retry
+  of the entire document starts a new clock. `downloaded` means the response body arrived.
   `first-page` is sent on the first page image load, once per document load. `retry` and `failed`
   distinguish a recoverable attempt from an exhausted retry in download, parse or render.
   Render events use `render` for page one and `page` for later pages. `manual` records a Retry
