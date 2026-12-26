@@ -62,11 +62,10 @@ author answers every finding before merging. Neither tier blocks a merge.
 
 ## Validation and re-review
 
-CI builds the app and the Docker image. `E2E Tests` waits for a runner this fork
-does not have and fails after 24 hours, so its result says nothing. The PR body says how signing was checked
-on the test site, including a phone when the signing page changed; name what it
-leaves out. The automatic review reads source and the discussion it is given
-only.
+CI builds the app and the Docker image. This fork runs Playwright manually.
+Check the PR body for evidence of signing on the test site, including a phone
+when the signing page changed. Name any gaps. The automatic review only reads
+the source and discussion it receives.
 
 On a new push, revisit earlier findings, acknowledge the fixed ones, inspect the
 new diff, and do not reopen a settled finding because its line or wording

@@ -131,6 +131,16 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   fork's own translations; the pull one also ran every two hours and failed each time. `ci.yml` and
   `codeql-analysis.yml` run on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04
   where `npm ci` fails installing Playwright's Chromium. Drop the pin once Playwright supports 26.04.
+- We removed upstream's `e2e-tests.yml` because this fork has no `warp-ubuntu-2204-x64-8x`
+  runner. To run the Playwright suite in `packages/app-tests`, use an isolated local test
+  environment with the services running, a seeded test database and Playwright browsers installed.
+  Run this command from the repository root. It uses the example certificate and disables
+  rate limits for this test run only.
+
+  ```sh
+  NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH=./example/cert.p12 DANGEROUS_BYPASS_RATE_LIMITS=true npm run ci
+  ```
+
 - `claude-review.yml` and [REVIEW.md](REVIEW.md) are ArcSite's: Claude sorts each pull request into a
   risk tier and comments on it. It needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`.
 
