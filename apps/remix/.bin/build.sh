@@ -43,6 +43,13 @@ if [ -n "$CDN_S3_BUCKET" ]; then
   aws s3 sync build/client/assets/ "s3://$CDN_S3_BUCKET/assets/" \
     --cache-control "public, immutable, max-age=31536000" \
     --no-progress
+
+  # app.css loads /fonts/ from the CDN too. Their names carry no hash, so cache them for a day.
+  echo "[Build]: Uploading fonts to s3://$CDN_S3_BUCKET/fonts/"
+  aws s3 sync build/client/fonts/ "s3://$CDN_S3_BUCKET/fonts/" \
+    --content-type "font/ttf" \
+    --cache-control "public, max-age=86400" \
+    --no-progress
 fi
 
 # Time taken
