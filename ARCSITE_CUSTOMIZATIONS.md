@@ -156,6 +156,10 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
 - `npm run build:test` is the same for the test site, with its own bucket (`arc-esign-assets-test`)
   and CloudFront distribution. Use it to test CDN failures; never put these files in another site's
   directory on arc-test.
+- `turbo.json` turns the cache off for `@documenso/remix#build` only. Its output isn't declared and it
+  uploads to the CDN, so a cache hit (rebuilding a commit this host built before, as in a rollback)
+  reported success while the site kept the newer build. Keep the cache on for `@documenso/prisma#build`:
+  `start` depends on it, and without the cache every restart would run `prisma generate`.
 - No `prebuild` in `@documenso/prisma`; commitlint hook disabled; `certificate.p12` and
   `ecosystem.config.cjs` are git-ignored.
 - GitHub Actions: upstream's Crowdin workflows (`translations-pull`, `translations-upload`,

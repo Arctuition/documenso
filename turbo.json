@@ -5,6 +5,10 @@
       "dependsOn": ["prebuild", "^build"],
       "outputs": [".next/**", "!.next/cache/**"]
     },
+    "@documenso/remix#build": {
+      "dependsOn": ["prebuild", "^build"],
+      "cache": false
+    },
     "prebuild": {
       "cache": false,
       "dependsOn": ["^prebuild"]
