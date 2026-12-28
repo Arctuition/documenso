@@ -171,6 +171,8 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
 
 - `claude-review.yml` and [REVIEW.md](REVIEW.md) are ArcSite's: Claude sorts each pull request into a
   risk tier and comments on it. It needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`.
+- Keep ArcSite’s Chinese [pull request template](.github/PULL_REQUEST_TEMPLATE.md) when merging
+  upstream. It requires a brief summary, review focus and risks, and verification results.
 
 ## Upgrade checklist (v1.10 → v2.21)
 
