@@ -9,34 +9,38 @@
   Otherwise, please open a detailed issue: https://github.com/documenso/documenso/issues/new/choose
 -->
 
-## Description
+<!--
+小 PR 也要填写标为「必填」的三节。其余部分如不适用，请删除。
+-->
 
-<!--- Describe the changes introduced by this pull request. -->
-<!--- Explain what problem it solves or what feature/fix it adds. -->
+## 改动摘要（必填）
 
-## Related Issue
+<!-- 用一两句话说清哪个功能或流程发生了什么变化，让读者不看 diff 也能看懂。
+     例如：签署人重新打开已完成的签署链接时，可以直接下载已签文件。 -->
 
-<!--- If this pull request is related to a specific issue, reference it here using #issue_number. -->
-<!--- For example, "Fixes #123" or "Addresses #456". -->
+参考链接：<!-- Jira / Sentry / Slack / plan / artifact / 配套 PR，没有就删整行 -->
 
-## Changes Made
+## 为什么这样改（选填）
 
-<!--- Provide a summary of the changes made in this pull request. -->
-<!--- Include any relevant technical details or architecture changes. -->
+<!-- 补充理解改动所需的背景、关键决策和取舍。 -->
 
-- Change 1
-- Change 2
-- ...
+## Review 重点与风险（必填）
 
-## Testing Performed
+- **请重点看** <!-- 最容易出错的场景，具体到函数或分支。 -->
+- **已知风险与局限** <!-- 可能受影响的场景、尚未确认的假设。没有就写「无」。 -->
 
-<!--- Describe the testing that you have performed to validate these changes. -->
-<!--- Include information about test cases, testing environments, and results. -->
+## 验证（必填）
 
-- Tested feature X in scenario Y.
-- Ran unit tests for component Z.
-- Tested on browsers A, B, and C.
-- ...
+<!-- 写清怎么验证的、结果如何、还有什么没验证。修复 bug 时尽量对比修复前后的表现。
+     涉及签署流程时，说明测试站上的签署结果。修改签署页面时也要说明手机上的验证情况。
+     如有新增测试，每个测试用一句话说明它防止什么回归。 -->
+
+## 部署与回滚（按需填写）
+
+<!-- 涉及 migration、跨仓库部署顺序、对外契约变更或旧客户端兼容性时必填。 -->
+
+- 部署顺序：
+- 出问题怎么撤：<!-- revert 安全吗？有 migration 或客户已在依赖的契约吗？ -->
 
 ## Checklist
 
@@ -48,8 +52,3 @@
 - [ ] I have updated the documentation to reflect these changes, if applicable.
 - [ ] I have followed the project's coding style guidelines.
 - [ ] I have addressed the code review feedback from the previous submission, if applicable.
-
-## Additional Notes
-
-<!--- Provide any additional context or notes for the reviewers. -->
-<!--- This might include details about design decisions, potential concerns, or anything else relevant. -->
