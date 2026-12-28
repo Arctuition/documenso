@@ -160,8 +160,8 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   uploads to the CDN, so a cache hit reported success while the site kept the previous build. Keep the
   cache on for `@documenso/prisma#build`: `start` depends on it, and without the cache every restart
   would run `prisma generate`. A cache hit there leaves the previous Prisma client in place, so
-  `build:prod` and `build:test` pass `--force`. Scripts from before 2026-12-28 don't: when rolling back
-  to such a commit, run `npm run build:prod -- --force`.
+  `build:prod` and `build:test` pass `--force`. Commits from before PR #50 don't: when rolling back
+  to one of them, run `npm run build:prod -- --force`.
 - No `prebuild` in `@documenso/prisma`; commitlint hook disabled; `certificate.p12` and
   `ecosystem.config.cjs` are git-ignored.
 - GitHub Actions: upstream's Crowdin workflows (`translations-pull`, `translations-upload`,
