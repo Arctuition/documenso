@@ -148,10 +148,14 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   and restoring the network before clicking Retry. The page should stay open throughout.
 - `npm run build` / `start` only build and run the remix app. `npm run build:prod` sets
   `NEXT_PUBLIC_ASSET_URL` (Vite `base`) to CloudFront and `CDN_S3_BUCKET`, and
-  `apps/remix/.bin/build.sh` syncs hashed assets to that bucket. Both variables must be listed in
-  `turbo.json` `globalEnv`: turbo 2 drops undeclared variables, and without `CDN_S3_BUCKET` the
-  build silently skips the upload, so prod pages load assets that aren't on the CDN. `build:prod`
-  also gives Node a 4 GB heap, because `tsc` runs out of the default ~2 GB on the 8 GB prod host.
+  `apps/remix/.bin/build.sh` syncs hashed assets and the fonts to that bucket. Both variables must
+  be listed in `turbo.json` `globalEnv`: turbo 2 drops undeclared variables, and without
+  `CDN_S3_BUCKET` the build silently skips the upload, so prod pages load assets that aren't on the
+  CDN. `build:prod` also gives Node a 4 GB heap, because `tsc` runs out of the default ~2 GB on the
+  8 GB prod host.
+- `npm run build:test` is the same for the test site, with its own bucket (`arc-esign-assets-test`)
+  and CloudFront distribution. Use it to test CDN failures; never put these files in another site's
+  directory on arc-test.
 - No `prebuild` in `@documenso/prisma`; commitlint hook disabled; `certificate.p12` and
   `ecosystem.config.cjs` are git-ignored.
 - GitHub Actions: upstream's Crowdin workflows (`translations-pull`, `translations-upload`,

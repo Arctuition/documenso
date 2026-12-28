@@ -10,6 +10,7 @@
     "postinstall": "patch-package",
     "build": "turbo run build --filter=@documenso/remix",
     "build:prod": "NODE_OPTIONS=--max-old-space-size=4096 NEXT_PUBLIC_ASSET_URL=https://d1vighrmh1afig.cloudfront.net/ CDN_S3_BUCKET=arc-esign-assets turbo run build --filter=@documenso/remix",
+    "build:test": "NODE_OPTIONS=--max-old-space-size=4096 NEXT_PUBLIC_ASSET_URL=https://dhx21qrvert4t.cloudfront.net/ CDN_S3_BUCKET=arc-esign-assets-test turbo run build --filter=@documenso/remix",
     "dev": "npm run translate:compile && turbo run dev --filter=@documenso/remix",
     "dev:remix": "npm run translate:compile && turbo run dev --filter=@documenso/remix",
     "dev:docs": "turbo run dev --filter=@documenso/docs",
