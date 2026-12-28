@@ -157,11 +157,11 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   and CloudFront distribution. Use it to test CDN failures; never put these files in another site's
   directory on arc-test.
 - `turbo.json` turns the cache off for `@documenso/remix#build` only. Its output isn't declared and it
-  uploads to the CDN, so a cache hit (rebuilding a commit this host built before, as in a rollback)
-  reported success while the site kept the newer build. Keep the cache on for `@documenso/prisma#build`:
-  `start` depends on it, and without the cache every restart would run `prisma generate`. A cache hit
-  there leaves the previous Prisma client in place, so to deploy a commit this host has built before
-  (a rollback, or going forward again after one), run `npm run build:prod -- --force`.
+  uploads to the CDN, so a cache hit reported success while the site kept the previous build. Keep the
+  cache on for `@documenso/prisma#build`: `start` depends on it, and without the cache every restart
+  would run `prisma generate`. A cache hit there leaves the previous Prisma client in place, so
+  `build:prod` and `build:test` pass `--force`. Scripts from before 2026-12-28 don't: when rolling back
+  to such a commit, run `npm run build:prod -- --force`.
 - No `prebuild` in `@documenso/prisma`; commitlint hook disabled; `certificate.p12` and
   `ecosystem.config.cjs` are git-ignored.
 - GitHub Actions: upstream's Crowdin workflows (`translations-pull`, `translations-upload`,
