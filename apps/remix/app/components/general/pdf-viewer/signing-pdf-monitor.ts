@@ -60,6 +60,8 @@ export const monitorSigningPdf = (started: number, currentStage: () => Stage) =>
     headersReceived = false;
     lastProgress = performance.now();
     report('started', 'download', 'ok');
+    // A background tab may already have fired pageshow before the viewer mounted.
+    visibilityChanged();
   };
 
   const onHeaders = (headers: Headers) => {

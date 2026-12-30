@@ -155,7 +155,8 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   No extra requests are made per chunk.
 - `lifecycle` records the stage (download, parse, render, page, ready or failed) on a switch
   to the background (`hidden`), return (`visible`), page departure (`pagehide`) or possible
-  back/forward cache entry (`bfcache`). A departure can also fire hidden. Group by load ID,
+  back/forward cache entry (`bfcache`). A load that begins in a hidden tab reports hidden
+  immediately after started. A departure can also fire hidden. Group by load ID,
   and check later progress before classifying an interruption. Navigation, refresh and tab
   closure can all fire pagehide. Mobile termination may send nothing. Delivery is best effort.
   Keep these requests credential-free and referrer-free even on page exit.
