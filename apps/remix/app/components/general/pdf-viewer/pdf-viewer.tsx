@@ -14,7 +14,7 @@ import type { ScrollTarget } from '../virtual-list/use-virtual-list';
 import { useVirtualList } from '../virtual-list/use-virtual-list';
 import { PdfViewerPageImage } from './pdf-viewer-page-image';
 import { PdfViewerErrorState, PdfViewerLoadingState } from './pdf-viewer-states';
-import { loadSigningPdf, reportSigningPdf, type SigningPages, watchPdfIdle } from './signing-pdf';
+import { loadSigningPdf, type SigningPages, watchPdfIdle } from './signing-pdf';
 import { useScrollToPage } from './use-scroll-to-page';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -84,6 +84,7 @@ export default function PDFViewer({
 
   const $el = useRef<HTMLDivElement>(null);
 
+  const reportManualRetry = useRef<(() => void) | null>(null);
   const [reload, setReload] = useState(0);
   const [signingPages, setSigningPages] = useState<SigningPages>();
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
@@ -100,7 +101,7 @@ export default function PDFViewer({
     if (signing && typeof data === 'string') {
       setLoadingState('loading');
       setPages([]);
-      const stop = loadSigningPdf(
+      const load = loadSigningPdf(
         data,
         async (pdf, progress) => ({ pdf, pages: await readPages(pdf, progress) }),
         (result) => {
@@ -112,8 +113,11 @@ export default function PDFViewer({
         () => setLoadingState('error'),
       );
 
+      reportManualRetry.current = load.reportManualRetry;
+
       return () => {
-        stop();
+        reportManualRetry.current = null;
+        load.stop();
         pdfRef.current = null;
       };
     }
@@ -210,7 +214,7 @@ export default function PDFViewer({
   }, [loadingState, onDocumentLoad]);
 
   const retryDocument = () => {
-    reportSigningPdf('manual', 'download', 'ok', performance.now());
+    reportManualRetry.current?.();
     setReload((n) => n + 1);
   };
 
@@ -418,6 +422,7 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
   const analytics = useAnalytics();
 
   const pageRef = useRef<HTMLDivElement>(null);
+  const lastLoadedImage = useRef('');
   const [visible, setVisible] = useState(false);
   const [imageLoadingState, setImageLoadingState] = useState<ImageLoadingState>('loading');
   const signing = !!recovery;
@@ -436,7 +441,7 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
       (entries) => {
         const entry = entries[entries.length - 1];
         const shown = entry.isIntersecting && entry.intersectionRatio > 0;
-        visibility(pageNumber, shown);
+        visibility(pageNumber, shown, !!lastLoadedImage.current);
         setVisible(shown);
       },
       { threshold: [0, Number.EPSILON] },
@@ -449,7 +454,6 @@ const usePdfPageImage = ({ recovery, pageNumber, pdf, scale, scaledWidth, scaled
   }, [visibility, pageNumber]);
 
   const [imageUrl, setImageUrl] = useState('');
-  const lastLoadedImage = useRef('');
   const renderProgress = useRef<(() => void) | null>(null);
   const [lastRender, setLastRender] = useState<{
     pdf: pdfjsLib.PDFDocumentProxy;
