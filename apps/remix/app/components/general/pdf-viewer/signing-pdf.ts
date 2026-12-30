@@ -2,9 +2,9 @@ import { formatPath } from '@documenso/lib/constants/app';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerSrc from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 
-type Stage = 'download' | 'parse' | 'render' | 'page';
+import { monitorSigningPdf } from './signing-pdf-monitor';
+
 type Reason = 'error' | 'timeout';
-type Event = 'downloaded' | 'first-page' | 'retry' | 'failed' | 'manual' | 'recovered';
 
 const PDF_IDLE_TIMEOUT = 15_000;
 
@@ -32,35 +32,43 @@ export const watchPdfIdle = (onTimeout: () => void) => {
   };
 };
 
-export const reportSigningPdf = (event: Event, stage: Stage, reason: Reason | 'ok', started: number) => {
-  void fetch(formatPath(`/api/signing-pdf/${event}/${stage}/${reason}`), {
-    method: 'POST',
-    headers: { 'X-Pdf-Elapsed-Ms': String(Math.round(performance.now() - started)) },
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-    keepalive: true,
-  }).catch(() => {});
-};
-
 // Reset the deadline on progress. A large contract can take much longer than 15s to download.
-const download = async (url: string, signal: AbortSignal, progress: () => void, retry: boolean, script = false) => {
+const download = async (
+  url: string,
+  signal: AbortSignal,
+  progress: () => void,
+  retry: boolean,
+  source: 'worker' | ReturnType<typeof monitorSigningPdf>,
+) => {
+  if (source !== 'worker') {
+    source.startDownload();
+  }
+
   const response = await fetch(url, {
     signal,
     cache: retry ? 'reload' : 'default',
-    redirect: script ? 'error' : 'follow',
+    redirect: source === 'worker' ? 'error' : 'follow',
   });
+
+  if (source !== 'worker' && !signal.aborted) {
+    source.onHeaders(response.headers);
+  }
 
   if (!response.ok) {
     throw new Error(`Failed to fetch PDF data: ${response.status}`);
   }
 
   const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (script && type !== 'application/javascript' && type !== 'text/javascript') {
+  if (source === 'worker' && type !== 'application/javascript' && type !== 'text/javascript') {
     throw new Error('Unexpected PDF worker content type');
   }
 
   if (!response.body) {
-    return response.blob();
+    const blob = await response.blob();
+    if (source !== 'worker' && !signal.aborted) {
+      source.onBytes(blob.size);
+    }
+    return blob;
   }
 
   const reader = response.body.getReader();
@@ -72,6 +80,12 @@ const download = async (url: string, signal: AbortSignal, progress: () => void, 
       return new Blob(parts, { type });
     }
 
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+    if (source !== 'worker') {
+      source.onBytes(chunk.value.byteLength);
+    }
     progress();
     parts.push(chunk.value);
   }
@@ -83,7 +97,7 @@ const startWorker = async (retry: boolean, signal: AbortSignal, progress: () => 
   // Both builds emit the same hashed filename, but the CDN may use a deployment prefix.
   const path =
     retry && src.origin !== location.origin ? formatPath(`/assets/${src.pathname.split('/').pop()}`) : src.href;
-  const script = await download(path, signal, progress, retry, true);
+  const script = await download(path, signal, progress, retry, 'worker');
   if (signal.aborted) {
     return;
   }
@@ -95,7 +109,7 @@ const startWorker = async (retry: boolean, signal: AbortSignal, progress: () => 
 
 export type SigningPages = {
   status: 'watching' | 'restarting' | 'failed';
-  visibility: (page: number, visible: boolean) => void;
+  visibility: (page: number, visible: boolean, drawn?: boolean) => void;
   rendered: (page: number) => void;
   stalled: (page: number, reason: Reason, since: number) => void;
   failedPages: ReadonlySet<number>;
@@ -113,6 +127,7 @@ export const loadSigningPdf = <T>(
   let file: Blob | undefined;
   let dispose: (restarting?: boolean) => void;
   const visiblePages = new Set<number>();
+  const waitingPages = new Set<number>();
   const failedPages = new Map<number, number>();
   let restartedPages = new Set<number>();
   let failureReported = false;
@@ -120,12 +135,33 @@ export const loadSigningPdf = <T>(
   let pending: { page: number; since: number } | undefined;
   let status: SigningPages['status'] = 'watching';
 
+  let stage: 'download' | 'parse' | 'loaded' | 'failed' = 'download';
+  const monitor = monitorSigningPdf(started, () => {
+    if (stage !== 'loaded') {
+      return stage;
+    }
+    if (waitingPages.has(1)) {
+      return 'render';
+    }
+    if (waitingPages.size) {
+      return 'page';
+    }
+    if (Array.from(visiblePages).some((page) => failedPages.has(page))) {
+      return 'failed';
+    }
+    return firstPageShown ? 'ready' : 'render';
+  });
+
   // A single document worker serves all pages. Concurrent stalls must share one restart.
-  const visibility = (page: number, visible: boolean) => {
+  const visibility = (page: number, visible: boolean, drawn = false) => {
     if (visible) {
       visiblePages.add(page);
+      if (!drawn && !failedPages.has(page)) {
+        waitingPages.add(page);
+      }
     } else {
       visiblePages.delete(page);
+      waitingPages.delete(page);
       restartedPages.delete(page);
     }
   };
@@ -140,12 +176,13 @@ export const loadSigningPdf = <T>(
       return;
     }
     restartedPages.delete(page);
+    waitingPages.delete(page);
     if (page === 1 && !firstPageShown) {
       firstPageShown = true;
-      reportSigningPdf('first-page', 'render', 'ok', started);
+      monitor.report('first-page', 'render', 'ok', started);
     }
     if (pending?.page === page) {
-      reportSigningPdf('recovered', page === 1 ? 'render' : 'page', 'ok', pending.since);
+      monitor.report('recovered', page === 1 ? 'render' : 'page', 'ok', pending.since);
       pending = undefined;
     }
   };
@@ -168,11 +205,12 @@ export const loadSigningPdf = <T>(
       // The worker restarted successfully. Only the page that still cannot draw needs Retry.
       const pageStarted = pending?.page === page ? pending.since : since;
       failedPages.set(page, pageStarted);
+      waitingPages.delete(page);
       if (pending?.page === page) {
         pending = undefined;
       }
       if (!failureReported) {
-        reportSigningPdf('failed', stage, reason, pageStarted);
+        monitor.report('failed', stage, reason, pageStarted);
         failureReported = true;
       }
       publish('watching');
@@ -180,7 +218,7 @@ export const loadSigningPdf = <T>(
     }
 
     pending = { page, since };
-    reportSigningPdf('retry', stage, reason, since);
+    monitor.report('retry', stage, reason, since);
     restart();
   };
 
@@ -198,9 +236,12 @@ export const loadSigningPdf = <T>(
 
     if (pending) {
       for (const visible of visiblePages) {
+        if (failedPages.has(visible) || visible === pending.page) {
+          waitingPages.add(visible);
+        }
         failedPages.delete(visible);
       }
-      reportSigningPdf('manual', pending.page === 1 ? 'render' : 'page', 'ok', pending.since);
+      monitor.report('manual', pending.page === 1 ? 'render' : 'page', 'ok', pending.since);
       restart();
     }
   };
@@ -208,7 +249,7 @@ export const loadSigningPdf = <T>(
   const attempt = (retry: boolean) => {
     const controller = new AbortController();
     const { signal } = controller;
-    let stage: Stage = 'download';
+    stage = file ? 'parse' : 'download';
     let task: pdfjs.PDFDocumentLoadingTask | undefined;
     let port: Worker | undefined;
     let worker: pdfjs.PDFWorker | undefined;
@@ -240,8 +281,17 @@ export const loadSigningPdf = <T>(
         return;
       }
 
+      if (stage === 'download' && reason === 'timeout') {
+        monitor.report('stalled', 'download', 'timeout');
+      }
       cleanup();
-      reportSigningPdf(retry ? 'failed' : 'retry', stage, reason, pending?.since ?? started);
+      monitor.report(
+        retry ? 'failed' : 'retry',
+        stage === 'download' ? 'download' : 'parse',
+        reason,
+        pending?.since ?? started,
+      );
+      stage = 'failed';
 
       if (pending) {
         publish('failed');
@@ -257,12 +307,12 @@ export const loadSigningPdf = <T>(
 
     const load = async () => {
       if (!file) {
-        const blob = await download(url, signal, progress, retry);
+        const blob = await download(url, signal, progress, retry, monitor);
         if (signal.aborted) {
           return;
         }
         file = blob;
-        reportSigningPdf('downloaded', stage, 'ok', started);
+        monitor.report('downloaded', 'download', 'ok');
       }
 
       stage = 'parse';
@@ -307,6 +357,7 @@ export const loadSigningPdf = <T>(
       const result = await read(pdf, progress);
       if (!signal.aborted) {
         loaded = true;
+        stage = 'loaded';
         if (port) {
           port.onerror = null;
         }
@@ -326,9 +377,12 @@ export const loadSigningPdf = <T>(
   };
 
   attempt(false);
-  return () => {
-    visiblePages.clear();
-    file = undefined;
-    dispose();
+  return {
+    reportManualRetry: () => monitor.report('manual', 'download', 'ok', performance.now()),
+    stop: () => {
+      monitor.stop();
+      file = undefined;
+      dispose();
+    },
   };
 };

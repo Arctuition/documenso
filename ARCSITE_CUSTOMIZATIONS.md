@@ -143,7 +143,22 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   distinguish a recoverable attempt from an exhausted retry in download, parse or render.
   Render events use `render` for page one and `page` for later pages. `manual` records a Retry
   click. `recovered` means the affected page image loaded after a retry. No per-page success
-  traffic is sent for normal scrolling. These are aggregate signals without signing links or page numbers.
+  traffic is sent for normal scrolling. Events for one viewer share a random, in-memory
+  `loadId` when available. Order events by `sequence` even if requests arrive out of order.
+  A full manual reload gets a new ID. The server accepts older
+  clients without these fields. No signing links, page numbers or recipient data are logged.
+- `started/download/ok` marks each actual PDF fetch. `attempt` increments only for a fresh PDF
+  request, not a worker restart. `stalled/download/timeout` records the existing visible-tab
+  idle deadline before `retry` or `failed`. Count those events separately to avoid double counting.
+  Download snapshots give `headersReceived`, `receivedBytes`, `totalBytes` when an uncompressed
+  Content-Length is available, and `idleMs` since request start or the most recent body chunk.
+  No extra requests are made per chunk.
+- `lifecycle` records the stage (download, parse, render, page, ready or failed) on a switch
+  to the background (`hidden`), return (`visible`), page departure (`pagehide`) or possible
+  back/forward cache entry (`bfcache`). A departure can also fire hidden. Group by load ID,
+  and check later progress before classifying an interruption. Navigation, refresh and tab
+  closure can all fire pagehide. Mobile termination may send nothing. Delivery is best effort.
+  Keep these requests credential-free and referrer-free even on page exit.
   Check on test by stalling the PDF and the CDN worker separately, then blocking both attempts
   and restoring the network before clicking Retry. The page should stay open throughout.
 - `npm run build` / `start` only build and run the remix app. `npm run build:prod` sets

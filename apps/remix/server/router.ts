@@ -129,14 +129,50 @@ app.post('/api/signing-startup/:event{retry|ready|failed}/:reason{asset|timeout}
   return c.body(null, 204);
 });
 
+const pdfMetric = (value?: string) => {
+  if (!value || !/^\d{1,16}$/.test(value)) {
+    return undefined;
+  }
+
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : undefined;
+};
+
+const pdfLoadId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
 app.post(
-  '/api/signing-pdf/:event{downloaded|first-page|retry|failed|manual|recovered}/:stage{download|parse|render|page}/:reason{ok|error|timeout}',
+  '/api/signing-pdf/:event{started|stalled|lifecycle|downloaded|first-page|retry|failed|manual|recovered}/:stage{download|parse|render|page|ready|failed}/:reason{ok|error|timeout|hidden|visible|pagehide|bfcache}',
   (c) => {
     const { event, stage, reason } = c.req.param();
-    const elapsed = Number(c.req.header('X-Pdf-Elapsed-Ms'));
-    const elapsedMs = Number.isSafeInteger(elapsed) && elapsed >= 0 ? elapsed : undefined;
-    const browser = signingBrowser(c.req.header('user-agent') ?? '');
-    logger.info({ event, stage, reason, elapsedMs, browser }, 'Signing PDF');
+    const lifecycle = ['hidden', 'visible', 'pagehide', 'bfcache'].includes(reason);
+    if (
+      (event === 'lifecycle') !== lifecycle ||
+      (!lifecycle && (stage === 'ready' || stage === 'failed')) ||
+      (event === 'started' && (stage !== 'download' || reason !== 'ok')) ||
+      (event === 'stalled' && (stage !== 'download' || reason !== 'timeout'))
+    ) {
+      return c.notFound();
+    }
+
+    const id = c.req.header('X-Pdf-Load-Id');
+    const received = c.req.header('X-Pdf-Headers-Received');
+    logger.info(
+      {
+        event,
+        stage,
+        reason,
+        browser: signingBrowser(c.req.header('user-agent') ?? ''),
+        elapsedMs: pdfMetric(c.req.header('X-Pdf-Elapsed-Ms')),
+        loadId: id && pdfLoadId.test(id) ? id : undefined,
+        attempt: pdfMetric(c.req.header('X-Pdf-Attempt')),
+        sequence: pdfMetric(c.req.header('X-Pdf-Sequence')),
+        headersReceived: received === '1' ? true : received === '0' ? false : undefined,
+        receivedBytes: pdfMetric(c.req.header('X-Pdf-Received-Bytes')),
+        totalBytes: pdfMetric(c.req.header('X-Pdf-Total-Bytes')),
+        idleMs: pdfMetric(c.req.header('X-Pdf-Idle-Ms')),
+      },
+      'Signing PDF',
+    );
     return c.body(null, 204);
   },
 );
