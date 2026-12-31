@@ -97,7 +97,7 @@ const startWorker = async (
   signal: AbortSignal,
   progress: () => void,
   monitor: ReturnType<typeof monitorSigningPdf>,
-  setStage: (stage: WorkerStage) => void,
+  waitForPdf: () => Promise<void>,
 ) => {
   const src = new URL(workerSrc, window.location.href);
   // The main and fallback builds emit the same hashed filename, even with a CDN prefix.
@@ -105,7 +105,6 @@ const startWorker = async (
   const path = fallback ? formatPath(`/assets/${src.pathname.split('/').pop()}`) : src.href;
   const source = fallback || src.origin === location.origin ? 'origin' : 'cdn';
   let phase: WorkerStage = 'worker-download';
-  setStage(phase);
   let since = performance.now();
   const onTimeout = () => {
     if (signal.reason === 'timeout') {
@@ -120,9 +119,12 @@ const startWorker = async (
       return;
     }
     monitor.report('timing', phase, 'ok', since, source);
+    // An idle, already initialized worker can be throttled by WebKit before its first task.
+    await waitForPdf();
+    if (signal.aborted) {
+      return;
+    }
     phase = 'worker-init';
-    setStage(phase);
-    progress();
     since = performance.now();
     const url = URL.createObjectURL(script);
     signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
@@ -301,7 +303,6 @@ export const loadSigningPdf = <T>(
     let port: Worker | undefined;
     let worker: pdfjs.PDFWorker | undefined;
     let loaded = false;
-    let workerStage: WorkerStage | undefined;
     let parseIdle: ReturnType<typeof watchPdfIdle> | undefined;
 
     const cleanup = (restarting = false) => {
@@ -345,12 +346,17 @@ export const loadSigningPdf = <T>(
     };
 
     // Each transfer has its own idle deadline. Retry only the failed side of the pair.
-    const prepare = async (kind: 'download' | 'worker') => {
+    const prepare = async (kind: 'download' | 'worker', pdfReady?: Promise<void>) => {
       for (let pass = retry ? 1 : 0; pass <= 1; pass++) {
         const local = new AbortController();
         const abort = () => local.abort();
         signal.addEventListener('abort', abort, { once: true });
-        const idle = watchPdfIdle(() => local.abort('timeout'));
+        const timeout = () => local.abort('timeout');
+        let idle = watchPdfIdle(timeout);
+        let phase: 'download' | WorkerStage = kind === 'download' ? 'download' : 'worker-download';
+        if (file) {
+          stage = phase;
+        }
         // A stalled stream may never settle its pending read, even after abort().
         const aborted = new Promise<never>((_, reject) => {
           local.signal.addEventListener('abort', () => reject(local.signal.reason), { once: true });
@@ -362,15 +368,19 @@ export const loadSigningPdf = <T>(
               return;
             }
             file = blob;
-            stage = workerStage ?? 'parse';
+            stage = typeof Worker === 'undefined' ? 'parse' : 'worker-download';
             monitor.report('downloaded', 'download', 'ok');
             return;
           } else {
             const portReady = await Promise.race([
-              startWorker(pass > 0, local.signal, idle.progress, monitor, (phase) => {
-                workerStage = phase;
-                if (file) {
-                  stage = phase;
+              startWorker(pass > 0, local.signal, idle.progress, monitor, async () => {
+                // Only the PDF's idle deadline applies while the script waits for the file.
+                idle.stop();
+                await pdfReady;
+                if (!local.signal.aborted) {
+                  phase = 'worker-init';
+                  stage = 'worker-init';
+                  idle = watchPdfIdle(timeout);
                 }
               }),
               aborted,
@@ -384,10 +394,7 @@ export const loadSigningPdf = <T>(
               event.preventDefault();
               fail('error', parseIdle ? 'parse' : 'worker-init');
             };
-            workerStage = undefined;
-            if (file) {
-              stage = 'parse';
-            }
+            stage = 'parse';
             return;
           }
         } catch {
@@ -398,26 +405,23 @@ export const loadSigningPdf = <T>(
           idle.stop();
         }
         const reason = local.signal.aborted ? 'timeout' : 'error';
-        const failedStage = kind === 'download' ? 'download' : (workerStage ?? 'worker-download');
         signal.removeEventListener('abort', abort);
         abort();
-        if (failedStage === 'download' && reason === 'timeout') {
+        if (phase === 'download' && reason === 'timeout') {
           monitor.report('stalled', 'download', 'timeout');
         }
         if (pass === 1) {
-          fail(reason, failedStage);
+          fail(reason, phase);
           return;
         }
         retried = true;
-        monitor.report('retry', failedStage, reason);
+        monitor.report('retry', phase, reason);
       }
     };
 
     const load = async () => {
-      await Promise.all([
-        file ? undefined : prepare('download'),
-        typeof Worker === 'undefined' ? undefined : prepare('worker'),
-      ]);
+      const pdfReady = file ? Promise.resolve() : prepare('download');
+      await Promise.all([pdfReady, typeof Worker === 'undefined' ? undefined : prepare('worker', pdfReady)]);
       if (signal.aborted || !file) {
         return;
       }

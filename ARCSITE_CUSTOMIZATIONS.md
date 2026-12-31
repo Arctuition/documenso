@@ -118,13 +118,16 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   language and viewer have nonce-bearing module preloads and that the V2 renderer and
   verification modules are absent until needed. The `Signing asset fallback` log records
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
-- **Signing PDF recovery.** URL-backed signing viewers fetch the PDF and start the worker
+- **Signing PDF recovery.** URL-backed signing viewers fetch the PDF and the worker script
   in parallel. Each has its own 15-second idle timer and one independent retry. Progress on
   one transfer cannot mask a stall on the other. Keep the other transfer or its completed result
   while retrying. Worker retries use the same-origin hashed script. Parse only after both
-  the document and the worker are ready. A parse failure can restart once if neither resource
+  the document and the worker are ready. Start the worker only when both downloads
+  have finished to avoid a dormant worker on WebKit. The wait for the PDF has no worker
+  timeout and is excluded from both worker durations. A parse failure can restart once if neither resource
   has already retried. Timers pause while hidden and reset on bytes, worker readiness, page
-  metadata and PDF.js drawing progress. Keep both worker copies available with a JavaScript MIME type. Nearby pages render
+  metadata and PDF.js drawing progress. Keep both worker copies available with a JavaScript
+  MIME type. Nearby pages render
   a preview for scrolling. Signing pages upgrade to double resolution after 200 ms in view
   with a preview. Leaving the viewport cancels an unfinished upgrade. A completed upgrade
   stays available while the page is mounted at the same scale. Only visible pages
