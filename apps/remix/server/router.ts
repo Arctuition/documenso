@@ -141,12 +141,17 @@ const pdfMetric = (value?: string) => {
 const pdfLoadId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
 app.post(
-  '/api/signing-pdf/:event{started|stalled|lifecycle|downloaded|first-page|retry|failed|manual|recovered}/:stage{download|parse|render|page|ready|failed}/:reason{ok|error|timeout|hidden|visible|pagehide|bfcache}',
+  '/api/signing-pdf/:event{timing|started|stalled|lifecycle|downloaded|first-page|retry|failed|manual|recovered}/:stage{worker-download|worker-init|download|parse|render|page|ready|failed}/:reason{ok|error|timeout|hidden|visible|pagehide|bfcache}',
   (c) => {
     const { event, stage, reason } = c.req.param();
+    const workerStage = stage === 'worker-download' || stage === 'worker-init';
+    const source = c.req.header('X-Pdf-Worker-Source');
     const lifecycle = ['hidden', 'visible', 'pagehide', 'bfcache'].includes(reason);
     if (
       (event === 'lifecycle') !== lifecycle ||
+      (event === 'timing' && (!workerStage || (source !== 'cdn' && source !== 'origin'))) ||
+      (workerStage && !['timing', 'lifecycle', 'retry', 'failed'].includes(event)) ||
+      (workerStage && (event === 'retry' || event === 'failed') && reason === 'ok') ||
       (!lifecycle && (stage === 'ready' || stage === 'failed')) ||
       (event === 'started' && (stage !== 'download' || reason !== 'ok')) ||
       (event === 'stalled' && (stage !== 'download' || reason !== 'timeout'))
@@ -162,6 +167,7 @@ app.post(
         stage,
         reason,
         browser: signingBrowser(c.req.header('user-agent') ?? ''),
+        workerSource: event === 'timing' ? source : undefined,
         elapsedMs: pdfMetric(c.req.header('X-Pdf-Elapsed-Ms')),
         loadId: id && pdfLoadId.test(id) ? id : undefined,
         attempt: pdfMetric(c.req.header('X-Pdf-Attempt')),

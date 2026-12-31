@@ -1,7 +1,9 @@
 import { formatPath } from '@documenso/lib/constants/app';
 
-type Stage = 'download' | 'parse' | 'render' | 'page' | 'ready' | 'failed';
+export type WorkerStage = 'worker-download' | 'worker-init';
+type Stage = WorkerStage | 'download' | 'parse' | 'render' | 'page' | 'ready' | 'failed';
 type Event =
+  | 'timing'
   | 'started'
   | 'stalled'
   | 'lifecycle'
@@ -23,13 +25,17 @@ export const monitorSigningPdf = (started: number, currentStage: () => Stage) =>
   let receivedBytes = 0;
   let totalBytes: number | undefined;
 
-  const report = (event: Event, stage: Stage, reason: Reason, since = started) => {
+  const report = (event: Event, stage: Stage, reason: Reason, since = started, workerSource?: 'cdn' | 'origin') => {
     const now = performance.now();
     const headers: Record<string, string> = {
       'X-Pdf-Elapsed-Ms': String(Math.round(now - since)),
       'X-Pdf-Attempt': String(attempt),
       'X-Pdf-Sequence': String(++sequence),
     };
+
+    if (workerSource) {
+      headers['X-Pdf-Worker-Source'] = workerSource;
+    }
 
     if (loadId) {
       headers['X-Pdf-Load-Id'] = loadId;
