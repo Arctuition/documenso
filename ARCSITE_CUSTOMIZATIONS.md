@@ -118,11 +118,13 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   language and viewer have nonce-bearing module preloads and that the V2 renderer and
   verification modules are absent until needed. The `Signing asset fallback` log records
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
-- **Signing PDF recovery.** Once the signing screen mounts, URL-backed signing viewers retry a
-  stalled download or parse once without navigating. The 15-second idle timer pauses in hidden tabs
-  and resets on PDF or worker bytes, worker readiness, page metadata and PDF.js drawing progress.
-  The retry uses the same-origin worker by its hashed filename and reuses PDF bytes on worker
-  failures. Keep both worker copies available with a JavaScript MIME type. Nearby pages render
+- **Signing PDF recovery.** URL-backed signing viewers fetch the PDF and start the worker
+  in parallel. Each has its own 15-second idle timer and one independent retry. Progress on
+  one transfer cannot mask a stall on the other. Keep the other transfer or its completed result
+  while retrying. Worker retries use the same-origin hashed script. Parse only after both
+  the document and the worker are ready. A parse failure can restart once if neither resource
+  has already retried. Timers pause while hidden and reset on bytes, worker readiness, page
+  metadata and PDF.js drawing progress. Keep both worker copies available with a JavaScript MIME type. Nearby pages render
   a preview for scrolling. Signing pages upgrade to double resolution after 200 ms in view
   with a preview. Leaving the viewport cancels an unfinished upgrade. A completed upgrade
   stays available while the page is mounted at the same scale. Only visible pages
@@ -153,7 +155,14 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   Download snapshots give `headersReceived`, `receivedBytes`, `totalBytes` when an uncompressed
   Content-Length is available, and `idleMs` since request start or the most recent body chunk.
   No extra requests are made per chunk.
-- `lifecycle` records the stage (download, parse, render, page, ready or failed) on a switch
+- `timing/worker-download` and `timing/worker-init` give separate `elapsedMs` for reading
+  the complete script and starting a module worker through its first message. Each phase
+  reports ok, error or timeout with `workerSource` (cdn or origin). A cancelled operation
+  sends no failure. These intervals can overlap the PDF transfer. Never add them to the
+  first-page metric. Use sequence within a load to distinguish restarts, including page
+  recovery. A retry or failure for the same phase is an outcome, not a second timing sample.
+- `lifecycle` records the stage (download, worker-download, worker-init, parse, render, page,
+  ready or failed). PDF download takes precedence until the bytes arrive. It reports a switch
   to the background (`hidden`), return (`visible`), page departure (`pagehide`) or possible
   back/forward cache entry (`bfcache`). A load that begins in a hidden tab reports hidden
   immediately after started. A departure can also fire hidden. Group by load ID,

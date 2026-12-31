@@ -2,7 +2,7 @@ import { formatPath } from '@documenso/lib/constants/app';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerSrc from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 
-import { monitorSigningPdf } from './signing-pdf-monitor';
+import { monitorSigningPdf, type WorkerStage } from './signing-pdf-monitor';
 
 type Reason = 'error' | 'timeout';
 
@@ -91,20 +91,67 @@ const download = async (
   }
 };
 
-// Read the worker as a stream too. An opaque module import hides transfer progress.
-const startWorker = async (retry: boolean, signal: AbortSignal, progress: () => void) => {
+// ArcSite: time the script and the worker's first message separately, including failed attempts.
+const startWorker = async (
+  retry: boolean,
+  signal: AbortSignal,
+  progress: () => void,
+  monitor: ReturnType<typeof monitorSigningPdf>,
+  setStage: (stage: WorkerStage) => void,
+) => {
   const src = new URL(workerSrc, window.location.href);
-  // Both builds emit the same hashed filename, but the CDN may use a deployment prefix.
-  const path =
-    retry && src.origin !== location.origin ? formatPath(`/assets/${src.pathname.split('/').pop()}`) : src.href;
-  const script = await download(path, signal, progress, retry, 'worker');
-  if (signal.aborted) {
-    return;
+  // The main and fallback builds emit the same hashed filename, even with a CDN prefix.
+  const fallback = retry && src.origin !== location.origin;
+  const path = fallback ? formatPath(`/assets/${src.pathname.split('/').pop()}`) : src.href;
+  const source = fallback || src.origin === location.origin ? 'origin' : 'cdn';
+  let phase: WorkerStage = 'worker-download';
+  setStage(phase);
+  let since = performance.now();
+  const onTimeout = () => {
+    if (signal.reason === 'timeout') {
+      monitor.report('timing', phase, 'timeout', since, source);
+    }
+  };
+  signal.addEventListener('abort', onTimeout, { once: true });
+  let port: Worker | undefined;
+  try {
+    const script = await download(path, signal, progress, retry, 'worker');
+    if (signal.aborted) {
+      return;
+    }
+    monitor.report('timing', phase, 'ok', since, source);
+    phase = 'worker-init';
+    setStage(phase);
+    progress();
+    since = performance.now();
+    const url = URL.createObjectURL(script);
+    signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+    port = new Worker(url, { type: 'module' });
+    // A supplied port skips PDF.js's handshake. Wait for its handler to be installed.
+    const active = port;
+    await new Promise<void>((resolve, reject) => {
+      active.addEventListener('message', () => resolve(), { once: true, signal });
+      active.onerror = (event) => {
+        event.preventDefault();
+        reject(new Error('PDF worker startup failed'));
+      };
+      signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    if (signal.aborted) {
+      port.terminate();
+      return;
+    }
+    monitor.report('timing', phase, 'ok', since, source);
+    return port;
+  } catch (error) {
+    port?.terminate();
+    if (!signal.aborted) {
+      monitor.report('timing', phase, 'error', since, source);
+    }
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', onTimeout);
   }
-  progress();
-  const url = URL.createObjectURL(script);
-  signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
-  return new Worker(url, { type: 'module' });
 };
 
 export type SigningPages = {
@@ -135,7 +182,7 @@ export const loadSigningPdf = <T>(
   let pending: { page: number; since: number } | undefined;
   let status: SigningPages['status'] = 'watching';
 
-  let stage: 'download' | 'parse' | 'loaded' | 'failed' = 'download';
+  let stage: WorkerStage | 'download' | 'parse' | 'loaded' | 'failed' = 'download';
   const monitor = monitorSigningPdf(started, () => {
     if (stage !== 'loaded') {
       return stage;
@@ -254,12 +301,14 @@ export const loadSigningPdf = <T>(
     let port: Worker | undefined;
     let worker: pdfjs.PDFWorker | undefined;
     let loaded = false;
+    let workerStage: WorkerStage | undefined;
+    let parseIdle: ReturnType<typeof watchPdfIdle> | undefined;
 
     const cleanup = (restarting = false) => {
       if (signal.aborted) {
         return;
       }
-      stop();
+      parseIdle?.stop();
       controller.abort();
       const closeWorker = () => {
         worker?.destroy();
@@ -276,26 +325,18 @@ export const loadSigningPdf = <T>(
 
     dispose = cleanup;
 
-    const fail = (reason: Reason) => {
+    let retried = retry;
+    const fail = (reason: Reason, failedStage: 'download' | WorkerStage | 'parse' = 'parse') => {
       if (signal.aborted || loaded) {
         return;
       }
-
-      if (stage === 'download' && reason === 'timeout') {
-        monitor.report('stalled', 'download', 'timeout');
-      }
       cleanup();
-      monitor.report(
-        retry ? 'failed' : 'retry',
-        stage === 'download' ? 'download' : 'parse',
-        reason,
-        pending?.since ?? started,
-      );
+      monitor.report(retried ? 'failed' : 'retry', failedStage, reason, pending?.since ?? started);
       stage = 'failed';
 
       if (pending) {
         publish('failed');
-      } else if (retry) {
+      } else if (retried) {
         file = undefined;
         onError();
       } else {
@@ -303,47 +344,94 @@ export const loadSigningPdf = <T>(
       }
     };
 
-    const { progress, stop } = watchPdfIdle(() => fail('timeout'));
-
-    const load = async () => {
-      if (!file) {
-        const blob = await download(url, signal, progress, retry, monitor);
-        if (signal.aborted) {
+    // Each transfer has its own idle deadline. Retry only the failed side of the pair.
+    const prepare = async (kind: 'download' | 'worker') => {
+      for (let pass = retry ? 1 : 0; pass <= 1; pass++) {
+        const local = new AbortController();
+        const abort = () => local.abort();
+        signal.addEventListener('abort', abort, { once: true });
+        const idle = watchPdfIdle(() => local.abort('timeout'));
+        // A stalled stream may never settle its pending read, even after abort().
+        const aborted = new Promise<never>((_, reject) => {
+          local.signal.addEventListener('abort', () => reject(local.signal.reason), { once: true });
+        });
+        try {
+          if (kind === 'download') {
+            const blob = await Promise.race([download(url, local.signal, idle.progress, pass > 0, monitor), aborted]);
+            if (local.signal.aborted) {
+              return;
+            }
+            file = blob;
+            stage = workerStage ?? 'parse';
+            monitor.report('downloaded', 'download', 'ok');
+            return;
+          } else {
+            const portReady = await Promise.race([
+              startWorker(pass > 0, local.signal, idle.progress, monitor, (phase) => {
+                workerStage = phase;
+                if (file) {
+                  stage = phase;
+                }
+              }),
+              aborted,
+            ]);
+            if (!portReady || local.signal.aborted) {
+              portReady?.terminate();
+              return;
+            }
+            port = portReady;
+            port.onerror = (event) => {
+              event.preventDefault();
+              fail('error', parseIdle ? 'parse' : 'worker-init');
+            };
+            workerStage = undefined;
+            if (file) {
+              stage = 'parse';
+            }
+            return;
+          }
+        } catch {
+          if (signal.aborted) {
+            return;
+          }
+        } finally {
+          idle.stop();
+        }
+        const reason = local.signal.aborted ? 'timeout' : 'error';
+        const failedStage = kind === 'download' ? 'download' : (workerStage ?? 'worker-download');
+        signal.removeEventListener('abort', abort);
+        abort();
+        if (failedStage === 'download' && reason === 'timeout') {
+          monitor.report('stalled', 'download', 'timeout');
+        }
+        if (pass === 1) {
+          fail(reason, failedStage);
           return;
         }
-        file = blob;
-        monitor.report('downloaded', 'download', 'ok');
+        retried = true;
+        monitor.report('retry', failedStage, reason);
+      }
+    };
+
+    const load = async () => {
+      await Promise.all([
+        file ? undefined : prepare('download'),
+        typeof Worker === 'undefined' ? undefined : prepare('worker'),
+      ]);
+      if (signal.aborted || !file) {
+        return;
       }
 
       stage = 'parse';
-      progress();
-
+      parseIdle = watchPdfIdle(() => fail('timeout'));
+      const { progress } = parseIdle;
       // PDF.js transfers the buffer to its worker. Keep the Blob until parsing succeeds.
       const data = await file.arrayBuffer();
       if (signal.aborted) {
         return;
       }
 
-      if (typeof Worker !== 'undefined') {
-        port = await startWorker(retry, signal, progress);
-        if (!port || signal.aborted) {
-          port?.terminate();
-          return;
-        }
-        port.onerror = (event) => {
-          event.preventDefault();
-          fail('error');
-        };
-        // A supplied port skips PDF.js's handshake. Wait for the worker to install its handler.
-        const activePort = port;
-        await new Promise<void>((resolve) => {
-          activePort.addEventListener('message', () => resolve(), { once: true, signal });
-          signal.addEventListener('abort', () => resolve(), { once: true });
-        });
-        if (signal.aborted) {
-          return;
-        }
-        progress();
+      if (port) {
         worker = pdfjs.PDFWorker.create({ port });
       }
 
@@ -361,7 +449,7 @@ export const loadSigningPdf = <T>(
         if (port) {
           port.onerror = null;
         }
-        stop();
+        parseIdle.stop();
         // Keep the original bytes for page recovery without fetching another document.
         onLoaded(result);
         publish('watching');
