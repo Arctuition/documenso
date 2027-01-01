@@ -2,6 +2,7 @@ import { tsRestHonoApp } from '@documenso/api/hono';
 import { auth } from '@documenso/auth/server';
 import { rejectEmbedSessionMiddleware } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { csc } from '@documenso/ee/server-only/signing/csc/hono';
+import { PDF_WORKER_ERROR_NAMES } from '@documenso/lib/constants/pdf-viewer';
 import { jobsClient } from '@documenso/lib/jobs/client';
 import { LicenseClient } from '@documenso/lib/server-only/license/license-client';
 import { createRateLimitMiddleware } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
@@ -159,6 +160,9 @@ app.post(
       return c.notFound();
     }
 
+    const initError = event === 'timing' && stage === 'worker-init' && reason === 'error';
+    const errorName = initError ? c.req.header('X-Pdf-Worker-Error') : undefined;
+    const errorAt = initError ? c.req.header('X-Pdf-Worker-Error-At') : undefined;
     const id = c.req.header('X-Pdf-Load-Id');
     const received = c.req.header('X-Pdf-Headers-Received');
     logger.info(
@@ -168,6 +172,10 @@ app.post(
         reason,
         browser: signingBrowser(c.req.header('user-agent') ?? ''),
         workerSource: event === 'timing' ? source : undefined,
+        workerError: errorName && PDF_WORKER_ERROR_NAMES.has(errorName) ? errorName : undefined,
+        workerErrorAt: errorAt === 'construct' || errorAt === 'script' ? errorAt : undefined,
+        workerLine: errorAt === 'script' ? pdfMetric(c.req.header('X-Pdf-Worker-Line')) : undefined,
+        workerColumn: errorAt === 'script' ? pdfMetric(c.req.header('X-Pdf-Worker-Column')) : undefined,
         elapsedMs: pdfMetric(c.req.header('X-Pdf-Elapsed-Ms')),
         loadId: id && pdfLoadId.test(id) ? id : undefined,
         attempt: pdfMetric(c.req.header('X-Pdf-Attempt')),

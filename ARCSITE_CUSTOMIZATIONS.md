@@ -118,6 +118,11 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   language and viewer have nonce-bearing module preloads and that the V2 renderer and
   verification modules are absent until needed. The `Signing asset fallback` log records
   `retry`, `ready` (React mounted) and `failed` (local startup timed out), without the signing URL.
+- **Safari PDF worker.** The worker is a standalone `?url` asset. Vite copies it without
+  lowering class static blocks, which Safari versions before 16.4 cannot parse. The pdfjs-dist
+  patch moves the same startup check just after the class and preserves the module export.
+  Apply root postinstall patches after installing dependencies, including when reusing an
+  existing dependency tree. Check the worker hash in both builds after a PDF.js upgrade.
 - **Signing PDF recovery.** URL-backed signing viewers fetch the PDF and the worker script
   in parallel. Each has its own 15-second idle timer and one independent retry. Progress on
   one transfer cannot mask a stall on the other. Keep the other transfer or its completed result
@@ -164,6 +169,11 @@ cloudservice (`arcservice/services/documenso.py`) only uses API v1 with a raw to
   sends no failure. These intervals can overlap the PDF transfer. Never add them to the
   first-page metric. Use sequence within a load to distinguish restarts, including page
   recovery. A retry or failure for the same phase is an outcome, not a second timing sample.
+- On `timing/worker-init/error`, `workerErrorAt` distinguishes construction from a script
+  error. `workerError` is an allowlisted exception type, with OpaqueError for an event
+  without usable error details or UnknownError for an unclassified exception. Script line
+  and column are optional. Never send raw messages, filenames or stacks. Older clients
+  omit these fields. A worker that never posts a message still reports timeout.
 - `lifecycle` records the stage (download, worker-download, worker-init, parse, render, page,
   ready or failed). PDF download takes precedence until the bytes arrive. It reports a switch
   to the background (`hidden`), return (`visible`), page departure (`pagehide`) or possible

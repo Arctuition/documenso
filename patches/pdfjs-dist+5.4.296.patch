@@ -1,0 +1,26 @@
+diff --git a/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs b/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
+--- a/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
++++ b/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
+@@ -64545,11 +64545,6 @@
+   }
+ }
+ class WorkerMessageHandler {
+-  static {
+-    if (typeof window === "undefined" && !isNodeJS && typeof self !== "undefined" && typeof self.postMessage === "function" && "onmessage" in self) {
+-      this.initializeFromPort(self);
+-    }
+-  }
+   static setup(handler, port) {
+     let testMessageProcessed = false;
+     handler.on("test", data => {
+@@ -65141,4 +65136,9 @@
+   }
+ }
+-
++
++// ArcSite: Safari before 16.4 cannot parse class static blocks in the standalone worker.
++if (typeof window === "undefined" && !isNodeJS && typeof self !== "undefined" && typeof self.postMessage === "function" && "onmessage" in self) {
++  WorkerMessageHandler.initializeFromPort(self);
++}
++
+ ;// ./src/pdf.worker.js
