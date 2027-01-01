@@ -113,6 +113,7 @@ const startWorker = async (
   };
   signal.addEventListener('abort', onTimeout, { once: true });
   let port: Worker | undefined;
+  let startupError: Event | undefined;
   try {
     const script = await download(path, signal, progress, retry, 'worker');
     if (signal.aborted) {
@@ -135,6 +136,7 @@ const startWorker = async (
       active.addEventListener('message', () => resolve(), { once: true, signal });
       active.onerror = (event) => {
         event.preventDefault();
+        startupError = event;
         reject(new Error('PDF worker startup failed'));
       };
       signal.addEventListener('abort', () => resolve(), { once: true });
@@ -148,7 +150,7 @@ const startWorker = async (
   } catch (error) {
     port?.terminate();
     if (!signal.aborted) {
-      monitor.report('timing', phase, 'error', since, source);
+      monitor.report('timing', phase, 'error', since, source, startupError ?? error);
     }
     throw error;
   } finally {

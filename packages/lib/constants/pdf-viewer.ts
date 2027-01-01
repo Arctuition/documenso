@@ -15,3 +15,17 @@ export const getPdfPagesCount = () => {
 
   return totalPages;
 };
+
+// ArcSite: use the same allowlist before sending and before logging worker diagnostics.
+export const PDF_WORKER_ERROR_NAMES = new Set([
+  'SyntaxError',
+  'ReferenceError',
+  'TypeError',
+  'RangeError',
+  'SecurityError',
+  'NetworkError',
+  'NotSupportedError',
+  'InvalidStateError',
+  'OpaqueError',
+  'UnknownError',
+]);
